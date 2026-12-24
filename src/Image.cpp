@@ -1,7 +1,12 @@
 #include "Image.h"
 #include <wincodec.h>
 #include <wrl/client.h>
-#include <vector>
+#include <webp/decode.h>
+#include <webp/demux.h>
+#include <webp/encode.h>
+#include <webp/mux.h>
+#include <cstring>
+#include <memory>
 
 using Microsoft::WRL::ComPtr;
 
@@ -58,13 +63,127 @@ bool Transparent(IWICImagingFactory* f, IWICBitmapSource* source) {
         SUCCEEDED(pixel->SupportsTransparency(&alpha)) && alpha;
 }
 
+std::vector<BYTE> ReadAll(const std::wstring& path) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    LARGE_INTEGER size = {};
+    if (h == INVALID_HANDLE_VALUE) Check(HRESULT_FROM_WIN32(GetLastError()), L"画像を読めません");
+    std::vector<BYTE> data;
+    DWORD read = 0;
+    bool ok = GetFileSizeEx(h, &size) && size.QuadPart < 0x7fffffff;
+    if (ok) {
+        data.resize((size_t)size.QuadPart);
+        ok = ReadFile(h, data.data(), (DWORD)data.size(), &read, nullptr) && read == data.size();
+    }
+    CloseHandle(h);
+    if (!ok) throw ImageError{L"画像を読めません"};
+    return data;
+}
+
+bool IsWebp(const std::wstring& path) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    char head[12] = {};
+    DWORD read = 0;
+    const bool ok = ReadFile(h, head, 12, &read, nullptr) && read == 12;
+    CloseHandle(h);
+    return ok && !memcmp(head, "RIFF", 4) && !memcmp(head + 8, "WEBP", 4);
+}
+
+// EXIFのIFD0から向きだけを読む。
+int ExifOrientation(const BYTE* p, size_t n) {
+    if (n >= 6 && !memcmp(p, "Exif\0\0", 6)) { p += 6; n -= 6; }
+    if (n < 8) return 1;
+    const bool big = p[0] == 'M';
+    auto u16 = [&](size_t o) { return o + 2 > n ? 0u : big ? p[o] << 8 | p[o + 1] : p[o + 1] << 8 | p[o]; };
+    auto u32 = [&](size_t o) { return big ? (size_t)u16(o) << 16 | u16(o + 2) : (size_t)u16(o + 2) << 16 | u16(o); };
+    const size_t ifd = u32(4);
+    if (ifd > n) return 1;
+    for (unsigned i = 0, count = u16(ifd); i < count; ++i) {
+        const size_t entry = ifd + 2 + (size_t)i * 12;
+        if (entry + 12 > n) break;
+        if (u16(entry) == 274) { const int v = (int)u16(entry + 8); return v >= 1 && v <= 8 ? v : 1; }
+    }
+    return 1;
+}
+
+struct WebpFile {
+    std::vector<BYTE> data;
+    WebPBitstreamFeatures info;
+    int orientation = 1;
+    std::vector<BYTE> icc;
+
+    explicit WebpFile(const std::wstring& path) : data(ReadAll(path)) {
+        if (WebPGetFeatures(data.data(), data.size(), &info) != VP8_STATUS_OK) throw ImageError{L"WebPを読めません"};
+        if (info.has_animation) throw ImageError{L"アニメーションWebPには対応していません"};
+        const WebPData raw = {data.data(), data.size()};
+        std::unique_ptr<WebPDemuxer, void (*)(WebPDemuxer*)> demux(WebPDemux(&raw), WebPDemuxDelete);
+        WebPChunkIterator chunk;
+        if (demux && WebPDemuxGetChunk(demux.get(), "EXIF", 1, &chunk)) {
+            orientation = ExifOrientation(chunk.chunk.bytes, chunk.chunk.size);
+            WebPDemuxReleaseChunkIterator(&chunk);
+        }
+        if (demux && WebPDemuxGetChunk(demux.get(), "ICCP", 1, &chunk)) {
+            icc.assign(chunk.chunk.bytes, chunk.chunk.bytes + chunk.chunk.size);
+            WebPDemuxReleaseChunkIterator(&chunk);
+        }
+    }
+};
+
 ComPtr<IWICBitmapSource> Convert(IWICBitmapSource* source, REFWICPixelFormatGUID format) {
     ComPtr<IWICBitmapSource> result;
     Check(WICConvertBitmapSource(format, source, &result), L"画像形式を変換できません");
     return result;
 }
 
-void Save(IWICImagingFactory* f, IWICBitmapSource* source, const std::wstring& path, bool jpeg, IWICColorContext* profile) {
+void WriteWebp(IWICBitmapSource* source, const std::wstring& path, const std::vector<BYTE>& icc) {
+    UINT w = 0, h = 0;
+    WICPixelFormatGUID format;
+    Check(source->GetSize(&w, &h), L"保存できません");
+    Check(source->GetPixelFormat(&format), L"保存できません");
+    const bool alpha = IsEqualGUID(format, GUID_WICPixelFormat32bppBGRA);
+    const UINT stride = (w * (alpha ? 4 : 3) + 3) & ~3u;
+    WebPConfig config;
+    WebPPicture picture;
+    if (!WebPConfigInit(&config) || !WebPConfigLosslessPreset(&config, 6) || !WebPPictureInit(&picture)) throw ImageError{L"WebPを保存できません"};
+    config.exact = 1;          // 透明部分の色も変えない
+    config.thread_level = 1;
+    picture.use_argb = 1;
+    picture.width = (int)w;
+    picture.height = (int)h;
+    WebPMemoryWriter writer;
+    WebPMemoryWriterInit(&writer);
+    std::unique_ptr<WebPPicture, void (*)(WebPPicture*)> freePicture(&picture, WebPPictureFree);
+    std::unique_ptr<WebPMemoryWriter, void (*)(WebPMemoryWriter*)> freeWriter(&writer, WebPMemoryWriterClear);
+    {
+        std::vector<BYTE> pixels((size_t)stride * h);
+        Check(source->CopyPixels(nullptr, stride, (UINT)pixels.size(), pixels.data()), L"画像を書き出せません");
+        if (!(alpha ? WebPPictureImportBGRA : WebPPictureImportBGR)(&picture, pixels.data(), (int)stride)) throw ImageError{L"メモリが足りません"};
+    }
+    picture.writer = WebPMemoryWrite;
+    picture.custom_ptr = &writer;
+    if (!WebPEncode(&config, &picture)) throw ImageError{L"WebPを保存できません（" + std::to_wstring(picture.error_code) + L"）"};
+
+    WebPData output = {writer.mem, writer.size};
+    WebPData assembled = {nullptr, 0};
+    if (!icc.empty()) {
+        std::unique_ptr<WebPMux, void (*)(WebPMux*)> mux(WebPMuxCreate(&output, 0), WebPMuxDelete);
+        const WebPData profile = {icc.data(), icc.size()};
+        if (!mux || WebPMuxSetChunk(mux.get(), "ICCP", &profile, 0) != WEBP_MUX_OK || WebPMuxAssemble(mux.get(), &assembled) != WEBP_MUX_OK)
+            throw ImageError{L"WebPに色プロファイルを付けられません"};
+        output = assembled;
+    }
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    DWORD written = 0;
+    const bool ok = file != INVALID_HANDLE_VALUE && WriteFile(file, output.bytes, (DWORD)output.size, &written, nullptr) && written == output.size;
+    const DWORD error = GetLastError();
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    WebPDataClear(&assembled);
+    if (!ok) throw ImageError{L"保存先に書き込めません：" + WindowsError(error)};
+}
+
+void Save(IWICImagingFactory* f, IWICBitmapSource* source, const std::wstring& path, Format kind, const std::vector<BYTE>& icc) {
+    if (kind == Format::Webp) { WriteWebp(source, path, icc); return; }
+    const bool jpeg = kind == Format::Jpeg;
     ComPtr<IWICStream> stream;
     ComPtr<IWICBitmapEncoder> encoder;
     ComPtr<IWICBitmapFrameEncode> frame;
@@ -92,16 +211,18 @@ void Save(IWICImagingFactory* f, IWICBitmapSource* source, const std::wstring& p
     Check(frame->SetSize(w, h), L"保存できません");
     Check(frame->SetPixelFormat(&actual), L"保存できません");
     if (!IsEqualGUID(wanted, actual)) throw ImageError{L"保存形式が画像に対応していません"};
-    if (profile) frame->SetColorContexts(1, &profile);   // 付けられなくても画像自体は有効
+    ComPtr<IWICColorContext> profile;   // 付けられなくても画像自体は有効
+    if (!icc.empty() && SUCCEEDED(f->CreateColorContext(&profile)) && SUCCEEDED(profile->InitializeFromMemory(icc.data(), (UINT)icc.size())))
+        frame->SetColorContexts(1, profile.GetAddressOf());
     Check(frame->WriteSource(source, nullptr), L"画像を書き出せません");
     Check(frame->Commit(), L"画像を書き出せません");
     Check(encoder->Commit(), L"画像を書き出せません");
 }
 
 // RGB画像に埋め込まれたICCプロファイルだけを引き継ぐ。
-ComPtr<IWICColorContext> Profile(IWICImagingFactory* f, IWICBitmapFrameDecode* frame) {
+std::vector<BYTE> Profile(IWICImagingFactory* f, IWICBitmapFrameDecode* frame) {
     WICPixelFormatGUID format;
-    if (FAILED(frame->GetPixelFormat(&format))) return nullptr;
+    if (FAILED(frame->GetPixelFormat(&format))) return {};
     bool rgb = false;
     for (const GUID& g : {GUID_WICPixelFormat24bppBGR, GUID_WICPixelFormat24bppRGB, GUID_WICPixelFormat32bppBGR, GUID_WICPixelFormat32bppBGRA,
                           GUID_WICPixelFormat32bppRGBA, GUID_WICPixelFormat48bppRGB, GUID_WICPixelFormat64bppRGBA})
@@ -111,8 +232,74 @@ ComPtr<IWICColorContext> Profile(IWICImagingFactory* f, IWICBitmapFrameDecode* f
     WICColorContextType type;
     if (!rgb || FAILED(f->CreateColorContext(&context)) ||
         FAILED(frame->GetColorContexts(1, context.GetAddressOf(), &count)) || !count ||
-        FAILED(context->GetType(&type)) || type != WICColorContextProfile) return nullptr;
-    return context;
+        FAILED(context->GetType(&type)) || type != WICColorContextProfile ||
+        FAILED(context->GetProfileBytes(0, nullptr, &count)) || !count) return {};
+    std::vector<BYTE> icc(count);
+    if (FAILED(context->GetProfileBytes(count, icc.data(), &count))) icc.clear();
+    return icc;
+}
+
+struct Loaded {
+    ComPtr<IWICBitmapSource> source;   // 24bppBGRか32bppBGRA
+    int orientation = 1;
+    bool alpha = false;
+};
+
+Loaded Load(IWICImagingFactory* f, const std::wstring& path) {
+    Loaded r;
+    if (IsWebp(path)) {
+        WebpFile webp(path);
+        const int w = webp.info.width, h = webp.info.height;
+        r.orientation = webp.orientation;
+        r.alpha = webp.info.has_alpha;
+        ComPtr<IWICBitmap> bitmap;
+        Check(f->CreateBitmap((UINT)w, (UINT)h, r.alpha ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat24bppBGR, WICBitmapCacheOnLoad, &bitmap), L"画像を読めません");
+        ComPtr<IWICBitmapLock> lock;
+        const WICRect all = {0, 0, w, h};
+        UINT stride = 0, size = 0;
+        BYTE* pixels = nullptr;
+        Check(bitmap->Lock(&all, WICBitmapLockWrite, &lock), L"画像を読めません");
+        Check(lock->GetStride(&stride), L"画像を読めません");
+        Check(lock->GetDataPointer(&size, &pixels), L"画像を読めません");
+        if (!(r.alpha ? WebPDecodeBGRAInto : WebPDecodeBGRInto)(webp.data.data(), webp.data.size(), pixels, size, (int)stride)) throw ImageError{L"WebPを読めません"};
+        r.source = bitmap;
+        return r;
+    }
+    auto frame = Open(f, path);
+    r.orientation = Orientation(frame.Get());
+    r.alpha = Transparent(f, frame.Get());
+    r.source = Convert(frame.Get(), r.alpha ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat24bppBGR);
+    return r;
+}
+
+// EXIFの向きに従って画素を回す。
+ComPtr<IWICBitmapSource> Upright(IWICImagingFactory* f, const Loaded& image) {
+    auto source = image.source;
+    // EXIFの向き → 右回転、続けて左右反転。合成指定は適用順が紛らわしいので1段ずつ行う。
+    static const struct { WICBitmapTransformOptions turn; bool flip; } steps[] = {
+        {WICBitmapTransformRotate0, false}, {WICBitmapTransformRotate0, false}, {WICBitmapTransformRotate0, true},
+        {WICBitmapTransformRotate180, false}, {WICBitmapTransformRotate180, true}, {WICBitmapTransformRotate90, true},
+        {WICBitmapTransformRotate90, false}, {WICBitmapTransformRotate270, true}, {WICBitmapTransformRotate270, false}};
+    const auto step = steps[image.orientation];
+    for (auto option : {step.turn, step.flip ? WICBitmapTransformFlipHorizontal : WICBitmapTransformRotate0}) {
+        if (option == WICBitmapTransformRotate0) continue;
+        ComPtr<IWICBitmap> cached;   // 回転はランダムアクセスになるため先に展開する
+        ComPtr<IWICBitmapFlipRotator> rotator;
+        Check(f->CreateBitmapFromSource(source.Get(), WICBitmapCacheOnLoad, &cached), L"画像を読めません");
+        Check(f->CreateBitmapFlipRotator(&rotator), L"画像を回転できません");
+        Check(rotator->Initialize(cached.Get(), option), L"画像を回転できません");
+        source = rotator;
+    }
+    return source;
+}
+
+ComPtr<IWICBitmapSource> Resize(IWICImagingFactory* f, ComPtr<IWICBitmapSource> source, bool alpha, Size size) {
+    // 透明部分の色がにじまないよう、乗算済みアルファで縮小する。
+    source = Convert(source.Get(), alpha ? GUID_WICPixelFormat32bppPBGRA : GUID_WICPixelFormat24bppBGR);
+    ComPtr<IWICBitmapScaler> scaler;
+    Check(f->CreateBitmapScaler(&scaler), L"画像を縮小できません");
+    Check(scaler->Initialize(source.Get(), size.w, size.h, HighQualityCubic), L"画像を縮小できません");
+    return scaler;
 }
 }
 
@@ -126,65 +313,65 @@ std::wstring WindowsError(DWORD code) {
 }
 
 Size ReadSize(const std::wstring& path) {
-    auto f = Factory();
-    auto frame = Open(f.Get(), path);
     Size s;
-    Check(frame->GetSize(&s.w, &s.h), L"画像を読めません");
+    int orientation = 1;
+    if (IsWebp(path)) {
+        WebpFile webp(path);
+        s = {(unsigned)webp.info.width, (unsigned)webp.info.height};
+        orientation = webp.orientation;
+    } else {
+        auto f = Factory();
+        auto frame = Open(f.Get(), path);
+        Check(frame->GetSize(&s.w, &s.h), L"画像を読めません");
+        orientation = Orientation(frame.Get());
+    }
     if (!s.w || !s.h) throw ImageError{L"画像の大きさが不正です"};
-    if (Orientation(frame.Get()) >= 5) std::swap(s.w, s.h);
+    if (orientation >= 5) std::swap(s.w, s.h);
     return s;
 }
 
 bool HasAlpha(const std::wstring& path) {
+    if (IsWebp(path)) return WebpFile(path).info.has_alpha;
     auto f = Factory();
     return Transparent(f.Get(), Open(f.Get(), path).Get());
 }
 
 void Normalize(const std::wstring& in, const std::wstring& png) {
     auto f = Factory();
-    auto frame = Open(f.Get(), in);
-    auto source = Convert(frame.Get(), Transparent(f.Get(), frame.Get()) ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat24bppBGR);
-    // EXIFの向き → 右回転、続けて左右反転。合成指定は適用順が紛らわしいので1段ずつ行う。
-    static const struct { WICBitmapTransformOptions turn; bool flip; } steps[] = {
-        {WICBitmapTransformRotate0, false}, {WICBitmapTransformRotate0, false}, {WICBitmapTransformRotate0, true},
-        {WICBitmapTransformRotate180, false}, {WICBitmapTransformRotate180, true}, {WICBitmapTransformRotate90, true},
-        {WICBitmapTransformRotate90, false}, {WICBitmapTransformRotate270, true}, {WICBitmapTransformRotate270, false}};
-    const auto step = steps[Orientation(frame.Get())];
-    for (auto option : {step.turn, step.flip ? WICBitmapTransformFlipHorizontal : WICBitmapTransformRotate0}) {
-        if (option == WICBitmapTransformRotate0) continue;
-        ComPtr<IWICBitmap> cached;   // 回転はランダムアクセスになるため先に展開する
-        ComPtr<IWICBitmapFlipRotator> rotator;
-        Check(f->CreateBitmapFromSource(source.Get(), WICBitmapCacheOnLoad, &cached), L"画像を読めません");
-        Check(f->CreateBitmapFlipRotator(&rotator), L"画像を回転できません");
-        Check(rotator->Initialize(cached.Get(), option), L"画像を回転できません");
-        source = rotator;
-    }
-    Save(f.Get(), source.Get(), png, false, nullptr);
+    Save(f.Get(), Upright(f.Get(), Load(f.Get(), in)).Get(), png, Format::Png, {});
 }
 
-void SaveFinal(const std::wstring& in, const std::wstring& out, Size size, bool jpeg, const std::wstring& original) {
+void SaveFinal(const std::wstring& in, const std::wstring& out, Size size, Format format, const std::wstring& original) {
     auto f = Factory();
-    auto frame = Open(f.Get(), in);
-    const bool alpha = Transparent(f.Get(), frame.Get());
+    const Loaded image = Load(f.Get(), in);
     Size now;
-    Check(frame->GetSize(&now.w, &now.h), L"拡大結果を読めません");
-    ComPtr<IWICBitmapSource> source = frame;
-    if (!(now == size)) {
-        // 透明部分の色がにじまないよう、乗算済みアルファで縮小する。
-        source = Convert(source.Get(), alpha ? GUID_WICPixelFormat32bppPBGRA : GUID_WICPixelFormat24bppBGR);
-        ComPtr<IWICBitmapScaler> scaler;
-        Check(f->CreateBitmapScaler(&scaler), L"画像を縮小できません");
-        Check(scaler->Initialize(source.Get(), size.w, size.h, HighQualityCubic), L"画像を縮小できません");
-        source = scaler;
-    }
-    source = Convert(source.Get(), alpha && !jpeg ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat24bppBGR);
-    auto originalFrame = Open(f.Get(), original);
-    Save(f.Get(), source.Get(), out, jpeg, Profile(f.Get(), originalFrame.Get()).Get());
+    Check(image.source->GetSize(&now.w, &now.h), L"拡大結果を読めません");
+    auto source = now == size ? image.source : Resize(f.Get(), image.source, image.alpha, size);
+    source = Convert(source.Get(), image.alpha && format != Format::Jpeg ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat24bppBGR);
+    Save(f.Get(), source.Get(), out, format, IsWebp(original) ? WebpFile(original).icc : Profile(f.Get(), Open(f.Get(), original).Get()));
+}
+
+std::vector<BYTE> Thumbnail(const std::wstring& path, unsigned edge, Size& size) {
+    auto f = Factory();
+    const Loaded image = Load(f.Get(), path);
+    Size now;
+    Check(image.source->GetSize(&now.w, &now.h), L"画像を読めません");
+    const double scale = std::min(1.0, (double)edge / std::max(now.w, now.h));
+    size = {std::max(1u, (unsigned)(now.w * scale + 0.5)), std::max(1u, (unsigned)(now.h * scale + 0.5))};
+    Loaded small = image;
+    if (!(now == size)) small.source = Resize(f.Get(), image.source, image.alpha, size);
+    auto source = Convert(Upright(f.Get(), small).Get(), GUID_WICPixelFormat32bppPBGRA);
+    Check(source->GetSize(&size.w, &size.h), L"画像を読めません");
+    std::vector<BYTE> pixels((size_t)size.w * size.h * 4);
+    Check(source->CopyPixels(nullptr, size.w * 4, (UINT)pixels.size(), pixels.data()), L"画像を読めません");
+    for (size_t i = 0; i < pixels.size(); i += 4)
+        for (int c = 0; c < 3; ++c) pixels[i + c] = (BYTE)std::min(255, pixels[i + c] + 255 - pixels[i + 3]);
+    return pixels;
 }
 
 bool IsBlack(const std::wstring& path, int threshold) {
     auto f = Factory();
-    auto source = Convert(Open(f.Get(), path).Get(), GUID_WICPixelFormat32bppBGRA);
+    auto source = Convert(Load(f.Get(), path).source.Get(), GUID_WICPixelFormat32bppBGRA);
     UINT w = 0, h = 0;
     Check(source->GetSize(&w, &h), L"画像を検査できません");
     const UINT step = 32;

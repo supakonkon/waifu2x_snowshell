@@ -2,22 +2,33 @@
 #include <commctrl.h>
 #include <shellapi.h>
 #include <cwchar>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include "Upscale.h"
 
 namespace {
-enum { ID_LIST = 100, ID_ALGORITHM, ID_NOISE, ID_TTA, ID_BY_SCALE, ID_SCALE, ID_BY_EDGE, ID_EDGE, ID_FORMAT, ID_START, ID_STOP, ID_CLEAR, ID_PROGRESS, ID_STATUS };
-const UINT WM_ITEM = WM_APP + 1, WM_FINISHED = WM_APP + 2;
+enum { ID_LIST = 100, ID_ALGORITHM, ID_NOISE, ID_TTA, ID_BY_SCALE, ID_SCALE, ID_BY_EDGE, ID_EDGE, ID_FORMAT, ID_START, ID_STOP, ID_CLEAR, ID_PROGRESS, ID_STATUS, ID_GPU };
+const UINT WM_ITEM = WM_APP + 1, WM_FINISHED = WM_APP + 2, WM_THUMBNAIL = WM_APP + 3, WM_GPUS = WM_APP + 4;
+const int Edge = 150, CellW = 176, CellH = 200;   // 96dpiでの縮小画像とマスの大きさ
 
-struct Item { Job job; Size size; std::wstring status; bool finished = false; };
-struct Update { size_t index; std::wstring text; bool finished; };
+struct Item { Job job; Size size; std::wstring output, status; bool finished = false, failed = false; unsigned id = 0; HBITMAP picture = nullptr; Size pictureSize; };
+struct Update { size_t index; std::wstring text; bool finished, failed; };
+struct Picture { unsigned id; std::vector<BYTE> pixels; Size size; };
 
 HWND window;
 HFONT font;
 int dpi = 96;
 std::vector<Item> items;
-std::thread worker;
+std::thread worker, painter, prober;
+std::vector<std::pair<unsigned, std::wstring>> wanted;   // 縮小画像を待つ一覧。lockで守る
+std::mutex lock;
+std::condition_variable wake;
+bool quitting = false;
+unsigned nextId = 0;
+std::vector<Gpu> gpus;
+std::wstring savedGpu;
 std::atomic<bool> cancel{false};
 bool running = false, closing = false;
 std::wstring ini;
@@ -46,25 +57,24 @@ bool ReadTarget(Target& t) {
     return t.longEdge ? t.value >= 1 && t.value <= 65535 && t.value == std::floor(t.value) : t.value >= 1 && t.value <= 16;
 }
 
-void SetCell(size_t row, int column, const std::wstring& s) {
-    ListView_SetItemText(Get(ID_LIST), (int)row, column, const_cast<wchar_t*>(s.c_str()));
-}
+void Redraw(size_t i) { ListView_RedrawItems(Get(ID_LIST), (int)i, (int)i); }
 
 void RefreshSizes() {
     Target t;
     const bool ok = ReadTarget(t);
     for (size_t i = 0; i < items.size(); ++i) {
-        std::wstring s = L"—";
+        std::wstring s;
         if (ok) {
             const Size out = TargetSize(items[i].size, t);
-            s = out.w < items[i].size.w || out.h < items[i].size.h ? L"元画像の方が大きい" : Describe(out);
+            s = out.w < items[i].size.w || out.h < items[i].size.h ? L"元の方が大きい" : Describe(out);
         }
-        SetCell(i, 2, s);
+        items[i].output = s;
     }
+    InvalidateRect(Get(ID_LIST), nullptr, FALSE);
 }
 
 void RefreshControls() {
-    for (int id : {ID_ALGORITHM, ID_NOISE, ID_TTA, ID_BY_SCALE, ID_BY_EDGE, ID_FORMAT}) EnableWindow(Get(id), !running);
+    for (int id : {ID_ALGORITHM, ID_NOISE, ID_TTA, ID_BY_SCALE, ID_BY_EDGE, ID_FORMAT, ID_GPU}) EnableWindow(Get(id), !running);
     EnableWindow(Get(ID_SCALE), !running && Checked(ID_BY_SCALE));
     EnableWindow(Get(ID_EDGE), !running && Checked(ID_BY_EDGE));
     EnableWindow(Get(ID_START), !running && !items.empty());
@@ -87,6 +97,8 @@ void FillNoise(int level) {
 int NoiseLevel() { return Algorithms()[Selected(ID_ALGORITHM)].noises[Selected(ID_NOISE)].level; }
 
 void ClearItems() {
+    { std::lock_guard<std::mutex> hold(lock); wanted.clear(); }
+    for (Item& i : items) if (i.picture) DeleteObject(i.picture);
     items.clear();
     ListView_DeleteAllItems(Get(ID_LIST));
     SendMessageW(Get(ID_PROGRESS), PBM_SETPOS, 0, 0);
@@ -106,15 +118,15 @@ void AddFile(const std::wstring& path, const std::wstring& folder, unsigned& bad
     item.job = {path, folder};
     try { item.size = ReadSize(path); }
     catch (const ImageError&) { ++bad; return; }
+    item.id = ++nextId;
+    item.status = L"待機";
     items.push_back(item);
     LVITEMW row = {};
-    row.mask = LVIF_TEXT;
+    row.mask = LVIF_IMAGE;
     row.iItem = (int)items.size() - 1;
-    const std::wstring name = path.substr(path.find_last_of(L'\\') + 1);
-    row.pszText = const_cast<wchar_t*>(name.c_str());
     ListView_InsertItem(Get(ID_LIST), &row);
-    SetCell(items.size() - 1, 1, Describe(item.size));
-    SetCell(items.size() - 1, 3, L"待機");
+    { std::lock_guard<std::mutex> hold(lock); wanted.push_back({item.id, path}); }
+    wake.notify_one();
 }
 
 // フォルダーは構造を保って「<名前>_upscaled」に出力する。
@@ -155,8 +167,8 @@ void AddPaths(const std::vector<std::wstring>& paths) {
     Status(std::to_wstring(items.size()) + L" 枚" + (bad ? L"（読めないもの " + std::to_wstring(bad) + L" 件は除外）" : L""));
 }
 
-void Post(size_t index, const std::wstring& text, bool finished) {
-    auto* u = new Update{index, text, finished};
+void Post(size_t index, const std::wstring& text, bool finished, bool failed = false) {
+    auto* u = new Update{index, text, finished, failed};
     if (!PostMessageW(window, WM_ITEM, 0, (LPARAM)u)) delete u;
 }
 
@@ -165,7 +177,9 @@ void Start() {
     s.algorithm = (size_t)Selected(ID_ALGORITHM);
     s.noise = NoiseLevel();
     s.tta = Checked(ID_TTA);
-    s.jpeg = Selected(ID_FORMAT) == 1;
+    s.format = (Format)Selected(ID_FORMAT);
+    const int device = Selected(ID_GPU);   // 自動、GPU…、CPUの順
+    s.gpu = device <= 0 ? L"" : device <= (int)gpus.size() ? gpus[device - 1].id : L"-1";
     if (!ReadTarget(s.target)) {
         MessageBoxW(window, L"倍率は1～16、長辺は1～65535の整数で指定してください。", L"Snowshell Lite", MB_ICONINFORMATION);
         return;
@@ -177,10 +191,11 @@ void Start() {
     }
     std::vector<Job> jobs;
     for (size_t i = 0; i < items.size(); ++i) {
-        items[i].finished = false;
-        SetCell(i, 3, L"待機");
+        items[i].finished = items[i].failed = false;
+        items[i].status = L"待機";
         jobs.push_back(items[i].job);
     }
+    InvalidateRect(Get(ID_LIST), nullptr, FALSE);
     cancel = false;
     running = true;
     SendMessageW(Get(ID_PROGRESS), PBM_SETRANGE32, 0, (LPARAM)jobs.size());
@@ -190,27 +205,96 @@ void Start() {
     worker = std::thread([jobs, s] {
         const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         unsigned done = 0, failed = 0;
+        size_t tileStep = 0;
         for (size_t i = 0; i < jobs.size() && !cancel; ++i) {
             try {
                 std::wstring last;
-                const std::wstring saved = Upscale(jobs[i], s, cancel, [&](const std::wstring& t) {
+                Upscale(jobs[i], s, cancel, tileStep, [&](const std::wstring& t) {
                     if (t != last) Post(i, last = t, false);
                 });
                 ++done;
-                Post(i, L"完了：" + saved.substr(saved.find_last_of(L'\\') + 1), true);
+                Post(i, L"完了", true);
             } catch (const Cancelled&) {
                 Post(i, L"中止", false);
             } catch (const ImageError& e) {
                 ++failed;
-                Post(i, L"失敗：" + e.message, true);
+                Post(i, L"失敗：" + e.message, true, true);
             } catch (const std::exception&) {
                 ++failed;
-                Post(i, L"失敗：メモリ不足などの内部エラー", true);
+                Post(i, L"失敗：メモリ不足などの内部エラー", true, true);
             }
         }
         if (SUCCEEDED(com)) CoUninitialize();
         PostMessageW(window, WM_FINISHED, done, failed);
     });
+}
+
+// 縮小画像を裏で順に作る。
+void PaintLoop() {
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    for (;;) {
+        std::pair<unsigned, std::wstring> next;
+        {
+            std::unique_lock<std::mutex> hold(lock);
+            wake.wait(hold, [] { return quitting || !wanted.empty(); });
+            if (quitting) break;
+            next = wanted.front();
+            wanted.erase(wanted.begin());
+        }
+        try {
+            auto picture = std::make_unique<Picture>();
+            picture->id = next.first;
+            picture->pixels = Thumbnail(next.second, (unsigned)Px(Edge), picture->size);
+            if (PostMessageW(window, WM_THUMBNAIL, 0, (LPARAM)picture.get())) picture.release();
+        } catch (const ImageError&) {
+        } catch (const std::exception&) {
+        }
+    }
+    if (SUCCEEDED(com)) CoUninitialize();
+}
+
+void FillGpus() {
+    HWND h = Get(ID_GPU);
+    SendMessageW(h, CB_RESETCONTENT, 0, 0);
+    SendMessageW(h, CB_ADDSTRING, 0, (LPARAM)L"自動");
+    for (const Gpu& g : gpus) SendMessageW(h, CB_ADDSTRING, 0, (LPARAM)g.name.c_str());
+    SendMessageW(h, CB_ADDSTRING, 0, (LPARAM)L"CPU（とても遅い）");
+    int choice = savedGpu == L"CPU" ? (int)gpus.size() + 1 : 0;
+    for (size_t i = 0; i < gpus.size(); ++i) if (gpus[i].name == savedGpu) choice = (int)i + 1;
+    SendMessageW(h, CB_SETCURSEL, choice, 0);
+}
+
+LRESULT DrawItem(NMLVCUSTOMDRAW* d) {
+    if (d->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+    if (d->nmcd.dwDrawStage != CDDS_ITEMPREPAINT || d->nmcd.dwItemSpec >= items.size()) return CDRF_DODEFAULT;
+    const Item& item = items[d->nmcd.dwItemSpec];
+    HWND list = Get(ID_LIST);
+    HDC dc = d->nmcd.hdc;
+    RECT r;
+    ListView_GetItemRect(list, (int)d->nmcd.dwItemSpec, &r, LVIR_ICON);
+    const bool selected = ListView_GetItemState(list, (int)d->nmcd.dwItemSpec, LVIS_SELECTED) != 0;
+    HBRUSH back = CreateSolidBrush(selected ? RGB(204, 228, 247) : RGB(255, 255, 255));
+    FillRect(dc, &r, back);
+    DeleteObject(back);
+    const int middle = (r.left + r.right) / 2, box = Px(Edge);
+    if (item.picture) {
+        HDC memory = CreateCompatibleDC(dc);
+        HGDIOBJ old = SelectObject(memory, item.picture);
+        BitBlt(dc, middle - (int)item.pictureSize.w / 2, r.top + Px(4) + (box - (int)item.pictureSize.h) / 2, (int)item.pictureSize.w, (int)item.pictureSize.h, memory, 0, 0, SRCCOPY);
+        SelectObject(memory, old);
+        DeleteDC(memory);
+    }
+    HGDIOBJ oldFont = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    RECT line = {r.left + Px(2), r.top + box + Px(8), r.right - Px(2), r.top + box + Px(26)};
+    const DWORD style = DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
+    SetTextColor(dc, RGB(32, 32, 32));
+    DrawTextW(dc, (item.output.empty() ? Describe(item.size) : L"→ " + item.output).c_str(), -1, &line, style);
+    OffsetRect(&line, 0, Px(18));
+    SetTextColor(dc, item.failed ? RGB(192, 32, 32) : item.finished ? RGB(16, 124, 16) : item.status == L"待機" ? RGB(120, 120, 120) : RGB(0, 95, 184));
+    DrawTextW(dc, item.status.c_str(), -1, &line, style);
+    SelectObject(dc, oldFont);
+    return CDRF_SKIPDEFAULT;
 }
 
 void Load() {
@@ -227,7 +311,11 @@ void Load() {
     Check(number(L"long_edge", 0) ? ID_BY_EDGE : ID_BY_SCALE, true);
     SetWindowTextW(Get(ID_SCALE), text(L"scale", L"2").c_str());
     SetWindowTextW(Get(ID_EDGE), text(L"edge", L"3840").c_str());
-    SendMessageW(Get(ID_FORMAT), CB_SETCURSEL, number(L"jpeg", 0) ? 1 : 0, 0);
+    SendMessageW(Get(ID_FORMAT), CB_SETCURSEL, std::min(2u, (unsigned)number(L"format", 0)), 0);
+    wchar_t gpu[256];
+    GetPrivateProfileStringW(L"settings", L"gpu", L"", gpu, 256, ini.c_str());
+    savedGpu = gpu;
+    FillGpus();
 }
 
 void SaveSettings() {
@@ -238,22 +326,22 @@ void SaveSettings() {
     put(L"long_edge", Checked(ID_BY_EDGE) ? L"1" : L"0");
     put(L"scale", Text(ID_SCALE));
     put(L"edge", Text(ID_EDGE));
-    put(L"jpeg", Selected(ID_FORMAT) == 1 ? L"1" : L"0");
+    put(L"format", std::to_wstring(Selected(ID_FORMAT)));
+    put(L"gpu", savedGpu);
 }
 
 void Create() {
-    DWORD extended = LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_INFOTIP;
-    HWND list = Add(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SHOWSELALWAYS | WS_TABSTOP, ID_LIST, WS_EX_CLIENTEDGE);
-    ListView_SetExtendedListViewStyle(list, extended);
-    const wchar_t* titles[] = {L"画像（ここへドラッグ＆ドロップ）", L"元のサイズ", L"出力サイズ", L"状態"};
-    const int widths[] = {250, 110, 130, 260};
-    for (int i = 0; i < 4; ++i) {
-        LVCOLUMNW c = {};
-        c.mask = LVCF_TEXT | LVCF_WIDTH;
-        c.pszText = const_cast<wchar_t*>(titles[i]);
-        c.cx = Px(widths[i]);
-        ListView_InsertColumn(list, i, &c);
-    }
+    HWND list = Add(WC_LISTVIEWW, L"", LVS_ICON | LVS_AUTOARRANGE | LVS_SHOWSELALWAYS | WS_TABSTOP, ID_LIST, WS_EX_CLIENTEDGE);
+    ListView_SetExtendedListViewStyle(list, LVS_EX_DOUBLEBUFFER | LVS_EX_INFOTIP);
+    // マスの大きさだけを決める空の画像。中身はDrawItemで描く。
+    HIMAGELIST cells = ImageList_Create(Px(CellW), Px(CellH), ILC_COLOR32, 1, 0);
+    HDC dc = GetDC(window);
+    HBITMAP blank = CreateCompatibleBitmap(dc, Px(CellW), Px(CellH));
+    ReleaseDC(window, dc);
+    ImageList_Add(cells, blank, nullptr);
+    DeleteObject(blank);
+    ListView_SetImageList(list, cells, LVSIL_NORMAL);
+    ListView_SetIconSpacing(list, Px(CellW + 8), Px(CellH + 8));
     const DWORD drop = CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL;
     Add(L"STATIC", L"アルゴリズム", SS_CENTERIMAGE, 201);
     Add(L"COMBOBOX", L"", drop, ID_ALGORITHM);
@@ -272,7 +360,9 @@ void Create() {
     Add(L"STATIC", L"px", SS_CENTERIMAGE, 205);
     Add(L"STATIC", L"保存形式", SS_CENTERIMAGE, 206);
     Add(L"COMBOBOX", L"", drop, ID_FORMAT);
-    for (const wchar_t* s : {L"PNG", L"JPEG（品質95）"}) SendMessageW(Get(ID_FORMAT), CB_ADDSTRING, 0, (LPARAM)s);
+    for (const wchar_t* s : {L"PNG", L"WebP（可逆）", L"JPEG（品質95）"}) SendMessageW(Get(ID_FORMAT), CB_ADDSTRING, 0, (LPARAM)s);
+    Add(L"STATIC", L"処理装置", SS_CENTERIMAGE, 207);
+    Add(L"COMBOBOX", L"", drop, ID_GPU);
     Add(L"BUTTON", L"拡大開始", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_START);
     Add(L"BUTTON", L"中止", WS_TABSTOP, ID_STOP);
     Add(L"BUTTON", L"一覧を空にする", WS_TABSTOP, ID_CLEAR);
@@ -281,12 +371,17 @@ void Create() {
     Load();
     RefreshControls();
     DragAcceptFiles(window, TRUE);
+    painter = std::thread(PaintLoop);
+    prober = std::thread([] {
+        auto* found = new std::vector<Gpu>(ListGpus());
+        if (!PostMessageW(window, WM_GPUS, 0, (LPARAM)found)) delete found;
+    });
 }
 
 void Layout() {
     RECT r;
     GetClientRect(window, &r);
-    const int w = MulDiv(r.right, 96, dpi), h = MulDiv(r.bottom, 96, dpi), top = h - 158;
+    const int w = MulDiv(r.right, 96, dpi), h = MulDiv(r.bottom, 96, dpi), top = h - 194;
     auto place = [](int id, int x, int y, int cx, int cy) { MoveWindow(Get(id), Px(x), Px(y), Px(cx), Px(cy), TRUE); };
     place(ID_LIST, 12, 12, w - 24, top - 22);
     place(201, 12, top, 90, 26);       place(ID_ALGORITHM, 104, top, 270, 300);
@@ -296,11 +391,12 @@ void Layout() {
     place(ID_BY_EDGE, 278, top + 36, 56, 26);  place(ID_EDGE, 336, top + 36, 84, 300);
     place(205, 426, top + 36, 24, 26);         place(ID_TTA, 468, top + 36, 240, 26);
     place(206, 12, top + 72, 90, 26);  place(ID_FORMAT, 104, top + 72, 150, 300);
-    place(ID_CLEAR, w - 372, top + 72, 120, 32);
-    place(ID_STOP, w - 244, top + 72, 90, 32);
-    place(ID_START, w - 146, top + 72, 134, 32);
-    place(ID_PROGRESS, 12, top + 114, w - 24, 8);
-    place(ID_STATUS, 12, top + 126, w - 24, 24);
+    place(207, 278, top + 72, 74, 26);  place(ID_GPU, 354, top + 72, 284, 300);
+    place(ID_CLEAR, w - 372, top + 108, 120, 32);
+    place(ID_STOP, w - 244, top + 108, 90, 32);
+    place(ID_START, w - 146, top + 108, 134, 32);
+    place(ID_PROGRESS, 12, top + 150, w - 24, 8);
+    place(ID_STATUS, 12, top + 162, w - 24, 24);
 }
 
 LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
@@ -313,7 +409,7 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         Layout();
         return 0;
     case WM_GETMINMAXINFO:
-        ((MINMAXINFO*)lp)->ptMinTrackSize = {Px(740), Px(400)};
+        ((MINMAXINFO*)lp)->ptMinTrackSize = {Px(740), Px(480)};
         return 0;
     case WM_CTLCOLORSTATIC:
         SetBkMode((HDC)wp, TRANSPARENT);
@@ -336,6 +432,12 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         case ID_ALGORITHM:
             if (HIWORD(wp) == CBN_SELCHANGE) FillNoise(-99);
             break;
+        case ID_GPU:
+            if (HIWORD(wp) == CBN_SELCHANGE) {
+                const int i = Selected(ID_GPU);
+                savedGpu = i <= 0 ? L"" : i <= (int)gpus.size() ? gpus[i - 1].name : L"CPU";
+            }
+            break;
         case ID_BY_SCALE: case ID_BY_EDGE:
             RefreshControls(); RefreshSizes();
             break;
@@ -353,20 +455,61 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_NOTIFY: {
         auto* n = (NMHDR*)lp;
+        if (n->idFrom == ID_LIST && n->code == NM_CUSTOMDRAW) return DrawItem((NMLVCUSTOMDRAW*)lp);
+        if (n->idFrom == ID_LIST && n->code == LVN_GETINFOTIPW) {
+            auto* tip = (NMLVGETINFOTIPW*)lp;
+            if (tip->iItem >= 0 && (size_t)tip->iItem < items.size()) {
+                const Item& i = items[tip->iItem];
+                const std::wstring text = i.job.input.substr(i.job.input.find_last_of(L'\\') + 1) + L"\n" + Describe(i.size) + L"\n" + i.status;
+                lstrcpynW(tip->pszText, text.c_str(), tip->cchTextMax);
+            }
+            return 0;
+        }
         if (n->idFrom == ID_LIST && n->code == LVN_KEYDOWN && ((NMLVKEYDOWN*)lp)->wVKey == VK_DELETE && !running) {
             for (int i = (int)items.size() - 1; i >= 0; --i)
-                if (ListView_GetItemState(n->hwndFrom, i, LVIS_SELECTED)) { ListView_DeleteItem(n->hwndFrom, i); items.erase(items.begin() + i); }
+                if (ListView_GetItemState(n->hwndFrom, i, LVIS_SELECTED)) {
+                    if (items[i].picture) DeleteObject(items[i].picture);
+                    items.erase(items.begin() + i);
+                    ListView_DeleteItem(n->hwndFrom, i);
+                }
             RefreshControls();
         }
         return 0;
     }
     case WM_ITEM: {
         std::unique_ptr<Update> u((Update*)lp);
-        SetCell(u->index, 3, u->text);
+        items[u->index].status = u->text;
+        items[u->index].failed = u->failed;
+        if (u->failed) Status(u->text);
         if (u->finished) {
             items[u->index].finished = true;
             SendMessageW(Get(ID_PROGRESS), PBM_DELTAPOS, 1, 0);
         }
+        Redraw(u->index);
+        return 0;
+    }
+    case WM_THUMBNAIL: {
+        std::unique_ptr<Picture> p((Picture*)lp);
+        for (size_t i = 0; i < items.size(); ++i) {
+            if (items[i].id != p->id) continue;
+            BITMAPINFO info = {};
+            info.bmiHeader.biSize = sizeof(info.bmiHeader);
+            info.bmiHeader.biWidth = (LONG)p->size.w;
+            info.bmiHeader.biHeight = -(LONG)p->size.h;
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            void* bits = nullptr;
+            items[i].picture = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+            if (items[i].picture) memcpy(bits, p->pixels.data(), p->pixels.size());
+            items[i].pictureSize = p->size;
+            Redraw(i);
+        }
+        return 0;
+    }
+    case WM_GPUS: {
+        std::unique_ptr<std::vector<Gpu>> found((std::vector<Gpu>*)lp);
+        gpus = *found;
+        FillGpus();
         return 0;
     }
     case WM_FINISHED:
@@ -383,6 +526,10 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DESTROY:
         SaveSettings();
+        { std::lock_guard<std::mutex> hold(lock); quitting = true; }
+        wake.notify_all();
+        painter.join();
+        prober.join();
         PostQuitMessage(0);
         return 0;
     }
@@ -408,7 +555,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     c.lpszClassName = L"SnowshellLite";
     RegisterClassW(&c);
     HWND h = CreateWindowExW(0, c.lpszClassName, L"Snowshell Lite", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
-        Px(820), Px(520), nullptr, nullptr, instance, nullptr);
+        Px(820), Px(680), nullptr, nullptr, instance, nullptr);
     if (!h) return 1;
     ShowWindow(h, show);
 

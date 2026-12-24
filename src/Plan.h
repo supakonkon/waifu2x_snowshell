@@ -12,19 +12,24 @@ struct Algorithm {
     const wchar_t* tag;        // 出力ファイル名に付ける
     const wchar_t* engine;     // engines\ 以下のフォルダー名
     const wchar_t* exe;
-    const wchar_t* model;      // -m
+    const wchar_t* model;      // モデル名。Real-ESRGANだけは -n、他は -m で渡す
     std::vector<Noise> noises;
     int defaultNoise;          // noises の添字
 
     // 指定ノイズ除去でモデルが存在する倍率（昇順）
     std::vector<int> scales(int noise) const {
         const std::wstring m = model;
+        if (m == L"realesr-animevideov3") return {2, 3, 4};
+        if (m == L"realesrgan-x4plus" || m == L"realesrgan-x4plus-anime") return {4};
         if (m == L"models-cunet") return noise >= 0 ? std::vector<int>{1, 2} : std::vector<int>{2};
         if (m == L"models-se")    return noise == 1 || noise == 2 ? std::vector<int>{2} : std::vector<int>{2, 3, 4};
         if (m == L"models-pro")   return {2, 3};
         return {2};
     }
     // 2段目以降で使う、追加のノイズ除去をしない設定
+    bool esrgan() const { return std::wstring(engine) == L"realesrgan"; }
+    // 同梱エンジンのうちCPUで動くのはReal-CUGANだけ（waifu2xは異常終了、Real-ESRGANは非対応）
+    bool cpu() const { return std::wstring(engine) == L"realcugan"; }
     int neutral(int noise) const {
         return noises.size() == 1 ? noises[0].level : (noise == 0 && std::wstring(engine) == L"realcugan") ? 0 : -1;
     }
@@ -41,6 +46,9 @@ inline const std::vector<Algorithm>& Algorithms() {
         {L"Real-CUGAN　Pro", L"cugan-pro", L"realcugan", L"realcugan-ncnn-vulkan.exe", L"models-pro",
             {{-1, L"控えめ（原画重視）"}, {0, L"なし"}, {3, L"強"}}, 0},
         {L"Real-CUGAN　nose", L"cugan-nose", L"realcugan", L"realcugan-ncnn-vulkan.exe", L"models-nose", {{0, L"なし"}}, 0},
+        {L"Real-ESRGAN　イラスト（x4plus-anime）", L"esrgan-anime", L"realesrgan", L"realesrgan-ncnn-vulkan.exe", L"realesrgan-x4plus-anime", {{0, L"調整なし"}}, 0},
+        {L"Real-ESRGAN　イラスト・高速（animevideov3）", L"esrgan-fast", L"realesrgan", L"realesrgan-ncnn-vulkan.exe", L"realesr-animevideov3", {{0, L"調整なし"}}, 0},
+        {L"Real-ESRGAN　写真（x4plus）", L"esrgan-photo", L"realesrgan", L"realesrgan-ncnn-vulkan.exe", L"realesrgan-x4plus", {{0, L"調整なし"}}, 0},
     };
     return list;
 }

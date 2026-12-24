@@ -4,6 +4,8 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 #include "Upscale.h"
+#include <webp/encode.h>
+#include <webp/mux.h>
 using Microsoft::WRL::ComPtr;
 
 int failures = 0;
@@ -43,7 +45,8 @@ void Make(const std::wstring& path, UINT w, UINT h, bool alpha, int orientation 
     }
 }
 // 相対位置の画素を R/G/B/W/K/透明(-) の1文字で返す
-char At(const std::wstring& path, double x, double y) {
+char At(std::wstring path, double x, double y) {
+    if (path.size() > 5 && path.substr(path.size() - 5) == L".webp") { Normalize(path, path + L".check.png"); path += L".check.png"; }
     auto f = F(); ComPtr<IWICBitmapDecoder> d; ComPtr<IWICBitmapFrameDecode> fr; ComPtr<IWICBitmapSource> c;
     if (FAILED(f->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &d))) return '?';
     d->GetFrame(0, &fr); WICConvertBitmapSource(GUID_WICPixelFormat32bppBGRA, fr.Get(), &c);
@@ -53,6 +56,19 @@ char At(const std::wstring& path, double x, double y) {
     return "KBGcRmyW"[k];
 }
 std::string Corners(const std::wstring& p) { return {At(p, .2, .2), At(p, .8, .2), At(p, .2, .8), At(p, .8, .8)}; }
+
+// 画素が完全に一致するか（透明部分の色も含む）
+bool Same(std::wstring a, std::wstring b) {
+    Normalize(a, a + L".a.png"); Normalize(b, b + L".b.png");
+    auto f = F(); std::vector<BYTE> px[2]; int k = 0;
+    for (const auto& p : {a + L".a.png", b + L".b.png"}) {
+        ComPtr<IWICBitmapDecoder> d; ComPtr<IWICBitmapFrameDecode> fr; ComPtr<IWICBitmapSource> c; UINT w, h;
+        if (FAILED(f->CreateDecoderFromFilename(p.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &d))) return false;
+        d->GetFrame(0, &fr); WICConvertBitmapSource(GUID_WICPixelFormat32bppBGRA, fr.Get(), &c); c->GetSize(&w, &h);
+        px[k].resize((size_t)w * h * 4); c->CopyPixels(nullptr, w * 4, (UINT)px[k].size(), px[k].data()); ++k;
+    }
+    return !px[0].empty() && px[0] == px[1];
+}
 
 int wmain(int argc, wchar_t** argv) {
     if (argc < 2) return 2;
@@ -69,6 +85,7 @@ int wmain(int argc, wchar_t** argv) {
             const std::wstring e = EnginePath(a);
             std::wstring m = e.substr(0, e.find_last_of(L'\\') + 1) + a.model + L"\\";
             if (std::wstring(a.engine) == L"waifu2x") m += (p.noise < 0 ? L"" : L"noise" + std::to_wstring(p.noise) + L"_") + std::wstring(p.scale == 1 ? L"model" : L"scale2.0x_model");
+            else if (a.esrgan()) { m = e.substr(0, e.find_last_of(L'\\') + 1) + L"models\\" + a.model; if (std::wstring(a.model) == L"realesr-animevideov3") m += L"-x" + std::to_wstring(p.scale); available = available && (m.find(L"x4plus") == std::wstring::npos || p.scale == 4); }
             else m += L"up" + std::to_wstring(p.scale) + L"x-" + (p.noise < 0 ? L"conservative" : p.noise == 0 ? L"no-denoise" : L"denoise" + std::to_wstring(p.noise) + L"x");
             available = available && Exists(m + L".bin") && Exists(m + L".param");
         }
@@ -90,8 +107,9 @@ int wmain(int argc, wchar_t** argv) {
 
     std::atomic<bool> cancel{false};
     std::wstring seen;
+    size_t step = 0;
     auto run = [&](const std::wstring& in, Settings s, const std::wstring& folder = L"") {
-        try { return Upscale({in, folder}, s, cancel, [&](const std::wstring& t) { seen += t + L"|"; }); }
+        try { return Upscale({in, folder}, s, cancel, step, [&](const std::wstring& t) { seen += t + L"|"; }); }
         catch (const ImageError& e) { printf("     error: "); for (wchar_t c : e.message) c < 128 ? printf("%c", (char)c) : printf("\\u%04x", c); puts(""); return std::wstring(L"!"); }
         catch (const Cancelled&) { return std::wstring(L"cancelled"); }
     };
@@ -115,14 +133,57 @@ int wmain(int argc, wchar_t** argv) {
     s = {}; s.noise = 1; s.target = {false, 1};
     r = run(jp, s);
     Expect(r != L"!" && ReadSize(r) == Size{64, 48}, "denoise only x1");
-    s.target = {false, 1.5}; s.jpeg = true;
+    s.target = {false, 1.5}; s.format = Format::Jpeg;
     r = run(jp, s);
     Expect(r.size() > 4 && r.substr(r.size() - 4) == L".jpg" && ReadSize(r) == Size{96, 72}, "jpeg x1.5");
     const std::wstring alpha = dir + L"\\alpha.png";
     Make(alpha, 64, 48, true);
     r = run(alpha, s);
     Expect(r.size() > 4 && r.substr(r.size() - 4) == L".png" && Corners(r) == "R-BW", "alpha kept; jpeg falls back to png");
-    s.jpeg = false; s.target = {true, 32};
+    s.format = Format::Webp; s.target = {false, 2};
+    for (const auto& in : {jp, alpha}) {
+        s.format = Format::Png; const auto png = run(in, s);
+        s.format = Format::Webp; const auto webp = run(in, s);
+        Expect(webp.size() > 5 && webp.substr(webp.size() - 5) == L".webp" && Same(png, webp), "webp output is pixel-identical to png output");
+        const auto round = run(webp, s);
+        Expect(round != L"!" && ReadSize(round) == Size{256, 192} && Corners(round) == Corners(in), "webp input to webp output");
+        Size t; const auto thumb = Thumbnail(webp, 50, t);
+        Expect(t == Size{50, 38} && thumb.size() == 50u * 38 * 4, "webp thumbnail");
+    }
+    // 可逆と、ICC・EXIF付きの読み書き
+    {
+        const std::wstring lossless = dir + L"\\icc.webp";
+        const std::string icc = "fake profile bytes 123";
+        std::vector<BYTE> px(40 * 30 * 4);
+        for (size_t i = 0; i < px.size(); ++i) px[i] = (BYTE)(i * 7919 >> 3);
+        uint8_t* encoded = nullptr; const size_t n = WebPEncodeLosslessBGRA(px.data(), 40, 30, 160, &encoded);
+        WebPData raw = {encoded, n}, whole = {}, i = {(const uint8_t*)icc.data(), icc.size()};
+        const uint8_t exif[] = {'I','I',42,0,8,0,0,0,1,0,0x12,1,3,0,1,0,0,0,6,0,0,0,0,0,0,0};
+        WebPData x = {exif, sizeof exif};
+        WebPMux* mux = WebPMuxCreate(&raw, 1); WebPMuxSetChunk(mux, "ICCP", &i, 1); WebPMuxSetChunk(mux, "EXIF", &x, 1); WebPMuxAssemble(mux, &whole);
+        FILE* f = _wfopen(lossless.c_str(), L"wb"); fwrite(whole.bytes, 1, whole.size, f); fclose(f);
+        Expect(ReadSize(lossless) == Size{30, 40}, "webp exif orientation");
+        const std::wstring copy = dir + L"\\copy.webp", upright = dir + L"\\upright.png";
+        Normalize(lossless, upright);
+        SaveFinal(upright, copy, {30, 40}, Format::Webp, lossless);
+        Expect(Same(upright, copy), "noisy transparent webp is lossless including hidden colours");
+        FILE* g = _wfopen(copy.c_str(), L"rb"); std::string d(200000, 0); d.resize(fread(&d[0], 1, d.size(), g)); fclose(g);
+        Expect(d.find(icc) != std::string::npos, "icc carried from webp to webp");
+    }
+    s = {}; s.algorithm = 7; s.target = {false, 2};
+    r = run(alpha, s);
+    Expect(r != L"!" && ReadSize(r) == Size{128, 96} && Corners(r) == "R-BW", "esrgan x2 with transparency");
+    s = {}; s.format = Format::Webp; s.target = {true, 16384};
+    Expect(run(jp, s) == L"!", "webp size limit reported before work");
+    const auto gpus = ListGpus();
+    for (const Gpu& g : gpus) printf("     gpu %ls: %ls\n", g.id.c_str(), g.name.c_str());
+    s = {}; s.noise = 0; s.target = {false, 2};
+    if (!gpus.empty()) { s.gpu = gpus[0].id; Expect(run(jp, s) != L"!", "explicit gpu"); }
+    Expect(!gpus.empty(), "gpu listed");
+    s.gpu = L"-1"; Expect(run(jp, s) == L"!", "waifu2x on cpu refused");
+    s.algorithm = 3; s.tta = true; Expect(run(jp, s) != L"!", "cugan on cpu, tta ignored");
+    s = {};
+    s.format = Format::Png; s.target = {true, 32};
     Expect(run(jp, s) == L"!", "refuses to shrink");
     s.target = {false, 2};
     const std::wstring black = dir + L"\\black.png";

@@ -52,7 +52,7 @@ std::wstring FromUtf8(const std::string& s) {
 }
 
 void RunEngine(const Algorithm& a, const std::wstring& arguments, const std::atomic<bool>& cancel,
-    const std::function<void(const std::wstring&)>& percent) {
+    const std::function<void(const std::wstring&)>& percent, std::string* log = nullptr) {
     const std::wstring exe = EnginePath(a);
     const std::wstring folder = exe.substr(0, exe.find_last_of(L'\\'));
     SECURITY_ATTRIBUTES inherit = {sizeof(inherit), nullptr, TRUE};
@@ -83,6 +83,7 @@ void RunEngine(const Algorithm& a, const std::wstring& arguments, const std::ato
     std::string line, lastLine, vulkanError;
     auto endLine = [&] {
         if (line.empty()) return;
+        if (log) *log += line + "\n";
         if (IsVulkanError(line)) { if (vulkanError.empty()) vulkanError = line; }
         if (line.back() == '%') percent(FromUtf8(line));
         else lastLine = line;
@@ -148,7 +149,28 @@ std::wstring AppFolder() {
 
 std::wstring EnginePath(const Algorithm& a) { return AppFolder() + L"\\engines\\" + a.engine + L"\\" + a.exe; }
 
-std::wstring Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cancel,
+std::vector<Gpu> ListGpus() {
+    std::vector<Gpu> found;
+    try {
+        WorkFolder empty;   // 空のフォルダーを渡すと、GPUの一覧だけ出して終わる
+        std::string log;
+        const std::atomic<bool> never{false};
+        try { RunEngine(Algorithms()[0], L"-i \"" + empty.path + L"\" -o \"" + empty.path + L"\"", never, [](const std::wstring&) {}, &log); }
+        catch (const ImageError&) {}   // 一覧が出ていれば終了コードは問わない
+        // 例: [0 NVIDIA GeForce GTX 1050 Ti]  queueC=...
+        for (size_t at = 0, end; at < log.size(); at = end + 1) {
+            end = log.find('\n', at);
+            const std::string line = log.substr(at, end - at);
+            const size_t space = line.find(' '), close = line.find("]  queueC=");
+            if (line[0] != '[' || close == std::string::npos || space > close) continue;
+            const Gpu gpu = {FromUtf8(line.substr(1, space - 1)), FromUtf8(line.substr(space + 1, close - space - 1))};
+            if (std::none_of(found.begin(), found.end(), [&](const Gpu& g) { return g.id == gpu.id; })) found.push_back(gpu);
+        }
+    } catch (const ImageError&) {}
+    return found;
+}
+
+std::wstring Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cancel, size_t& tileStep,
     const std::function<void(const std::wstring&)>& status) {
     const Algorithm& a = Algorithms().at(s.algorithm);
     const Size in = ReadSize(job.input);
@@ -162,30 +184,49 @@ std::wstring Upscale(const Job& job, const Settings& s, const std::atomic<bool>&
         if ((unsigned long long)check.w * check.h * 4 > 0x7fffffffULL) throw ImageError{L"出力が大きすぎます。倍率か長辺を下げてください"};
     }
 
+    if (s.format == Format::Webp && std::max(out.w, out.h) > WebpMaxEdge) throw ImageError{L"WebPは1辺16383pxまでです。PNGを選んでください"};
+    if (s.gpu == L"-1" && !a.cpu()) throw ImageError{L"CPUで使えるのはReal-CUGANだけです"};
+
     WorkFolder work;
     status(L"準備中");
     std::wstring current = work.path + L"\\0.png";
     Normalize(job.input, current);
+    const bool alpha = HasAlpha(current);
     Size size = in;
     for (size_t i = 0; i < passes.size(); ++i) {
         const std::wstring next = work.path + L"\\" + std::to_wstring(i + 1) + L".png";
-        const std::wstring arguments = L"-i \"" + current + L"\" -o \"" + next + L"\" -m " + a.model +
-            L" -s " + std::to_wstring(passes[i].scale) + L" -n " + std::to_wstring(passes[i].noise) + (s.tta ? L" -x" : L"");
+        // 同梱のReal-ESRGANは透明ありの2倍でGPU処理に失敗するため、TTAで避ける（snowshell由来）。
+        const bool tta = s.tta || (a.esrgan() && alpha && passes[i].scale == 2);
+        const std::wstring arguments = L"-i \"" + current + L"\" -o \"" + next + L"\" -s " + std::to_wstring(passes[i].scale) +
+            (a.esrgan() ? L" -m models -n " + std::wstring(a.model) : L" -m " + std::wstring(a.model) + L" -n " + std::to_wstring(passes[i].noise));
         const std::wstring stage = passes.size() > 1 ? L"拡大中 " + std::to_wstring(i + 1) + L"/" + std::to_wstring(passes.size()) + L" " : L"拡大中 ";
         size = {size.w * passes[i].scale, size.h * passes[i].scale};
-        auto verify = [&] {
-            if (!(ReadSize(next) == size)) throw ImageError{L"エンジンの出力サイズが不正です"};
-            return !(IsBlack(next, 2) && !IsBlack(current, 16));
-        };
-        if (cancel) throw Cancelled{};
-        status(stage);
-        RunEngine(a, arguments, cancel, [&](const std::wstring& p) { status(stage + p); });
-        if (!verify()) {   // Real-CUGAN等がGPUで真っ黒な画像を返す場合の救済（XyLe版の発想）
-            status(L"黒画像を検出。CPUで再試行中");
-            DeleteFileW(next.c_str());
-            RunEngine(a, arguments + L" -t 128 -g -1", cancel, [&](const std::wstring& p) { status(L"CPUで再試行中 " + p); });
-            if (!verify()) throw ImageError{L"エンジンが真っ黒な画像を返しました"};
+
+        // GPUのメモリ不足や黒画像なら分割を細かくし、それでも駄目ならCPUに切り替える（CPUではTTAを使えない）。
+        struct Attempt { std::wstring options, label; };
+        const std::wstring gpu = std::wstring(tta ? L" -x" : L"") + (s.gpu.empty() ? L"" : L" -g " + s.gpu);
+        std::vector<Attempt> attempts;
+        if (s.gpu != L"-1") attempts = {{gpu, L""}, {gpu + L" -t 128", L"分割128で再試行 "}, {gpu + L" -t 64", L"分割64で再試行 "}};
+        const size_t gpuAttempts = attempts.size();
+        if (a.cpu()) attempts.push_back({L" -t 128 -g -1", gpuAttempts ? L"CPUで再試行 " : L"CPU "});
+        std::wstring firstError;
+        size_t n = gpuAttempts ? std::min(tileStep, gpuAttempts - 1) : 0;
+        for (; n < attempts.size(); ++n) {
+            if (cancel) throw Cancelled{};
+            const std::wstring label = (n == tileStep && n < gpuAttempts ? L"" : attempts[n].label) + stage;
+            status(label);
+            try {
+                DeleteFileW(next.c_str());
+                RunEngine(a, arguments + attempts[n].options, cancel, [&](const std::wstring& p) { status(label + p); });
+                if (!(ReadSize(next) == size)) throw ImageError{L"エンジンの出力サイズが不正です"};
+                if (IsBlack(next, 2) && !IsBlack(current, 16)) throw ImageError{L"エンジンが真っ黒な画像を返しました"};
+                break;
+            } catch (const ImageError& e) {
+                if (firstError.empty()) firstError = e.message;
+            }
         }
+        if (n == attempts.size()) throw ImageError{firstError};
+        if (n < gpuAttempts) tileStep = n;
         DeleteFileW(current.c_str());
         current = next;
     }
@@ -197,12 +238,12 @@ std::wstring Upscale(const Job& job, const Settings& s, const std::atomic<bool>&
     std::wstring name = job.input.substr(slash + 1);
     name = name.substr(0, name.find_last_of(L'.'));
     MakeFolders(folder);
-    const bool jpeg = s.jpeg && !HasAlpha(current);   // JPEGは透明を持てないのでPNGにする
+    const Format format = s.format == Format::Jpeg && alpha ? Format::Png : s.format;   // JPEGは透明を持てない
     TemporaryFile temporary{folder + L"\\~snowshell-" + work.path.substr(work.path.find_last_of(L'\\') + 16) + L".tmp"};
-    SaveFinal(current, temporary.path, out, jpeg, job.input);
+    SaveFinal(current, temporary.path, out, format, job.input);
     if (cancel) throw Cancelled{};
     const std::wstring label = s.target.longEdge ? Number(s.target.value) + L"px" : L"x" + Number(s.target.value);
-    const std::wstring saved = Publish(temporary.path, folder + L"\\" + name + L"_" + a.tag + L"_" + label, jpeg ? L".jpg" : L".png");
+    const std::wstring saved = Publish(temporary.path, folder + L"\\" + name + L"_" + a.tag + L"_" + label, format == Format::Jpeg ? L".jpg" : format == Format::Webp ? L".webp" : L".png");
     temporary.path.clear();
     return saved;
 }
