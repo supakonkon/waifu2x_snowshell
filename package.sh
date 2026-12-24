@@ -1,7 +1,8 @@
 #!/bin/sh
-# 使い方: ./package.sh <公式配布ZIPのフォルダー>。build.shの後に実行する。dist/に配布用のZIPを作る。
+# 使い方: ./package.sh <公式配布ZIPのフォルダー> <tools/animesharpv4.pyの出力フォルダー>。build.shの後に実行する。dist/に配布用のZIPを作る。
 set -eu
 zips=$(cd "$1" && pwd)
+sharp=$(cd "$2" && pwd)/models-nose-animesharpv4
 cd "$(dirname "$0")"
 work=$(mktemp -d "${TMPDIR:-/tmp}/snowshell.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -10,6 +11,10 @@ trap 'rm -rf "$work"' EXIT
 3f60ba0b26763c602cb75178c2051bf0c46f3cc9d13975a052a902773988a34b  waifu2x-ncnn-vulkan-20220728-windows.zip
 c6e08d46c11704b1e3a1ada9ddd591cb5005f52f132136c8633ba25def400e01  realcugan-ncnn-vulkan-20220728-windows.zip
 abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d  realesrgan-ncnn-vulkan-20220424-windows.zip
+S
+(cd "$sharp" && sha256sum -c) <<S
+cce47a86dc4c14ef4bbb755d0d9b943e5e4c84657e3468b55dfd5f91884e8ca2  up2x-no-denoise.param
+ee61e7fcce8d4fa9875939a3fe4a7541b88f23bb4c371617569a6f981bda8070  up2x-no-denoise.bin
 S
 for z in waifu2x-ncnn-vulkan-20250915 waifu2x-ncnn-vulkan-20220728 realcugan-ncnn-vulkan-20220728 realesrgan-ncnn-vulkan-20220424; do
     mkdir "$work/$z"
@@ -21,10 +26,13 @@ cp -r build/cpu build/snowshell-lite.exe build/gpu-check.exe README.md LICENSE "
 cp docs/howto.txt "$out/HOWTO.txt"
 cp -r "$work"/waifu2x-ncnn-vulkan-20250915/* "$out/engines/waifu2x"
 cp -r "$work"/realcugan-ncnn-vulkan-20220728/* "$out/engines/realcugan"
+mkdir "$out/engines/realcugan/models-nose-animesharpv4"
+cp "$sharp/up2x-no-denoise.param" "$sharp/up2x-no-denoise.bin" "$out/engines/realcugan/models-nose-animesharpv4/"
 cp -r "$work"/realesrgan-ncnn-vulkan-20220424/realesrgan-ncnn-vulkan.exe "$work"/realesrgan-ncnn-vulkan-20220424/vcomp140.dll "$work"/realesrgan-ncnn-vulkan-20220424/models "$out/engines/realesrgan/"
 cp "$work"/waifu2x-ncnn-vulkan-20220728/*/waifu2x-ncnn-vulkan.exe "$work"/waifu2x-ncnn-vulkan-20220728/*/vcomp140.dll \
     "$work"/realcugan-ncnn-vulkan-20220728/*/realcugan-ncnn-vulkan.exe "$out/cpu/"
 cp third_party/ncnn/LICENSE.txt "$out/licenses/ncnn.txt"
+cp docs/animesharpv4-license.txt "$out/licenses/animesharpv4.txt"
 cp third_party/libwebp/COPYING "$out/licenses/libwebp.txt"
 cp "$(dirname "$(command -v x86_64-w64-mingw32-clang)")/../LICENSE.TXT" "$out/licenses/llvm-openmp.txt"
 rm -f dist/snowshell-lite.zip

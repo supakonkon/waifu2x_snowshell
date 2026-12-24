@@ -1,0 +1,55 @@
+﻿Snowshell Lite 実機確認
+終わるまでこの窓を閉じないでください。数分から数十分かかります。
+
+■ 検出したGPU
+  0： NVIDIA GeForce GTX 1050 Ti（単体GPU）
+  自動で使う装置： NVIDIA GeForce GTX 1050 Ti
+
+■ 自動（240×180 を2倍）
+[成功] waifu2x　イラスト（cunet）
+    装置 NVIDIA GeForce GTX 1050 Ti / 5.9 秒 / 元画像との平均差 1.9
+[成功] waifu2x　イラスト・高速（upconv_7）
+    装置 NVIDIA GeForce GTX 1050 Ti / 3.7 秒 / 元画像との平均差 2.8
+[成功] waifu2x　写真（upconv_7）
+    装置 NVIDIA GeForce GTX 1050 Ti / 3.9 秒 / 元画像との平均差 2.5
+[成功] Real-CUGAN　標準（se）
+    装置 NVIDIA GeForce GTX 1050 Ti / 5.5 秒 / 元画像との平均差 4.1
+[成功] Real-CUGAN　Pro
+    装置 NVIDIA GeForce GTX 1050 Ti / 5.3 秒 / 元画像との平均差 3.6
+[成功] Real-CUGAN　nose
+    装置 NVIDIA GeForce GTX 1050 Ti / 6.1 秒 / 元画像との平均差 4.4
+[成功] Real-ESRGAN　イラスト（x4plus-anime）
+    装置 NVIDIA GeForce GTX 1050 Ti / 34.1 秒 / 元画像との平均差 5.4
+[成功] Real-ESRGAN　イラスト・高速（animevideov3）
+    装置 NVIDIA GeForce GTX 1050 Ti / 5.0 秒 / 元画像との平均差 4.6
+[成功] Real-ESRGAN　写真（x4plus）
+    装置 NVIDIA GeForce GTX 1050 Ti / 105.2 秒 / 元画像との平均差 5.0
+[失敗] AnimeSharpV4　イラスト（薄い継ぎ目あり） / 4.0 秒
+    経過 分割128で再試行 → 分割64で再試行 → CPU
+    GPU（エンジンが異常終了（-1073740791）：_wfopen （パス））、CPU（エンジンが異常終了（-1073740791）：_wfopen （パス））とも失敗
+
+■ CPU指定（200×150 を2倍）
+[成功] waifu2x　イラスト（cunet）
+    装置 CPU / 1.4 秒 / 元画像との平均差 1.8
+[成功] waifu2x　イラスト・高速（upconv_7）
+    装置 CPU / 1.0 秒 / 元画像との平均差 2.7
+[成功] waifu2x　写真（upconv_7）
+    装置 CPU / 0.9 秒 / 元画像との平均差 2.4
+[成功] Real-CUGAN　標準（se）
+    装置 CPU / 1.6 秒 / 元画像との平均差 3.7
+[成功] Real-CUGAN　Pro
+    装置 CPU / 1.4 秒 / 元画像との平均差 3.6
+[成功] Real-CUGAN　nose
+    装置 CPU / 1.4 秒 / 元画像との平均差 4.3
+[成功] Real-ESRGAN　イラスト（x4plus-anime）
+    装置 CPU / 6.9 秒 / 元画像との平均差 5.2
+[成功] Real-ESRGAN　イラスト・高速（animevideov3）
+    装置 CPU / 0.9 秒 / 元画像との平均差 4.5
+[成功] Real-ESRGAN　写真（x4plus）
+    装置 CPU / 29.7 秒 / 元画像との平均差 4.8
+[失敗] AnimeSharpV4　イラスト（薄い継ぎ目あり） / 0.1 秒
+    エンジンが異常終了（-1073740791）：_wfopen （パス）
+
+■ まとめ
+  GPU： 成功 9、CPUに切替 0、失敗・異常 1
+  CPU： 成功 9、失敗・異常 1

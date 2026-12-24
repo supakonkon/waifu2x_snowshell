@@ -8,35 +8,37 @@
 
 画像は元と同じ場所に `名前_アルゴリズム_x2.png` の形で保存し、既存ファイルは上書きしない。フォルダーは構造を保って `フォルダー名_upscaled` に保存する。
 
-アルゴリズムは waifu2x、Real-CUGAN、Real-ESRGAN。入力はPNG・JPEG・WebP・BMP・TIFF・GIF（先頭の1枚）、出力はPNG・可逆WebP・JPEG。
+アルゴリズムは waifu2x、Real-CUGAN、Real-ESRGAN、AnimeSharpV4。入力はPNG・JPEG・WebP・BMP・TIFF・GIF（先頭の1枚）、出力はPNG・可逆WebP・JPEG。
 
 ## 動作
 
 - 目標以上になる最小の倍率で拡大し、余りは縮小して指定サイズに合わせる。複数回拡大するときの2回目以降はノイズ除去を掛けない。
-- 処理装置の「自動」は、GPUがあれば使い、なければ最初からCPUで処理する。GPUが複数あれば単体GPUを優先する。GPUやCPUを指定することもできる。
-- GPU処理に失敗したり真っ黒な画像が返ったりしたら、分割を128、64と細かくして再試行し、最後にCPUで処理する。GPU自体が使えなくなったときは、残りの画像を初めからCPUで処理する。
+- 処理装置の「自動」は、GPUがあれば使い、なければ最初からCPUで処理する。GPUが複数あれば単体GPUを優先する。GPUやCPUを指定することもできる。GPUは名前で探し、同じ名前が複数あるときだけ番号も使う。
+- GPU処理に失敗したり真っ黒な画像が返ったりしたら、分割を128、64と細かくして再試行し、最後にその画像だけCPUで処理して、次の画像でまたGPUを試す。GPUが見えなくなったときと、小さな見本の画像も処理できない状態が2枚続いたときは、残りの画像を初めからCPUで処理する。
 - 使っている装置とCPUに切り替えた理由は、ウィンドウの一番下に出る。画像ごとの装置は「完了（GPU）」「完了（CPU）」と、マウスを重ねたときの説明に出る。
 - CPU処理はどのアルゴリズムでも使えるが、とても遅い。TTAは無効になる。
+- AnimeSharpV4は、描き込みと平坦な部分が隣り合うところに、ごく薄い段差が出ることがある（[詳細](docs/animesharpv4.md)）。
 - EXIFの向きは画素に反映する。RGB画像とWebPのICCプロファイルは引き継ぐ。その他のメタデータは引き継がない。
 - 透明部分のある画像は、JPEGを選んでもPNGで保存する。
 - WebPの出力は1辺16383pxまで。アニメーションWebPは読めない。
 
 ## 実機確認
 
-`gpu-check.exe` をダブルクリックすると、全アルゴリズムを本体と同じ処理で動かす。GPUは2000×1500、CPUは200×150の画像を使い、GPU名、成否、所要時間、使った装置、切り替えの有無を隣の `gpu-check-result.txt` に書く。
+ZIPをすべて展開してから `gpu-check.exe` をダブルクリックすると、全アルゴリズムを本体と同じ処理で動かす。GPUは2000×1500、CPUは200×150の画像を使い、GPU名、成否、所要時間、使った装置、切り替えの経過を隣の `gpu-check-result.txt` に書く。
 
-## 採用しなかったもの
+## AnimeSharpV4のライセンス
 
-AnimeSharpV4は、変換して動かすところまではできたが、平坦な部分にタイルの継ぎ目が見えるため採用していない（[検討結果](docs/animesharpv4.md)）。
+モデルの作者は [Kim2091](https://github.com/Kim2091/Kim2091-Models/releases/tag/2x-AnimeSharpV4)、ライセンスは [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)。ncnn形式に変換し、一部の層を変えて同梱している。**配布ZIPにはこのモデルが入っているので、ZIPを再配布するときは、作者名と改変の表示に加え、非営利であることと、モデルを同じライセンスで渡すことが条件になる。** 条件を避けたいときは `engines/realcugan/models-nose-animesharpv4/` を除く（このアルゴリズムだけ使えなくなる）。詳しくはZIPの `licenses/animesharpv4.txt`。
 
 ## ビルド
 
-[llvm-mingw](https://github.com/mstorsjo/llvm-mingw) の `bin` をPATHに入れて `./build.sh`。CMakeとNinjaも使う。libwebpとncnnはsubmoduleで、初回に自動で取得する。`./build.sh test` で `build/test.exe` も作る。`tests/run.sh` は、GPUあり・なし・途中の故障などをWineで再現して確かめる。`./package.sh <公式配布ZIPのフォルダー>` は、ZIPのSHA-256を照合して下の配置を組み立て、`dist/` にZIPを作る。
+[llvm-mingw](https://github.com/mstorsjo/llvm-mingw) の `bin` をPATHに入れて `./build.sh`。CMakeとNinjaも使う。libwebpとncnnはsubmoduleで、初回に自動で取得する。`./build.sh test` で `build/test.exe` も作る。`tests/run.sh` は、GPUあり・なし・途中の故障などをWineで再現して確かめる。`./package.sh <公式配布ZIPのフォルダー> <変換したモデルのフォルダー>` は、ZIPとモデルのSHA-256を照合して下の配置を組み立て、`dist/` にZIPを作る。
 
 `build/` の `snowshell-lite.exe`、`gpu-check.exe`、`cpu/` を同じ場所に置き、その隣に公式配布物の中身を次のように置く。
 
 - `engines/waifu2x/` ← [waifu2x-ncnn-vulkan 20250915](https://github.com/nihui/waifu2x-ncnn-vulkan/releases/tag/20250915)（ZIPのSHA-256: `7425be94b94e4c8f37a1e433ac0e0100c43790e2c37418f4b65d8235adfbdc87`）
 - `engines/realcugan/` ← [realcugan-ncnn-vulkan 20220728](https://github.com/nihui/realcugan-ncnn-vulkan/releases/tag/20220728)（ZIPのSHA-256: `c6e08d46c11704b1e3a1ada9ddd591cb5005f52f132136c8633ba25def400e01`）
+- `engines/realcugan/models-nose-animesharpv4/` ← `tools/animesharpv4.py` の出力（[手順とSHA-256](docs/animesharpv4.md)）
 - `engines/realesrgan/` ← [Real-ESRGAN v0.2.5.0](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0) の `realesrgan-ncnn-vulkan-20220424-windows.zip` から、exe・`vcomp140.dll`・`models`（ZIPのSHA-256: `abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d`）
 - `cpu/` ← CPU処理用。`build/cpu/` の中身に、次の公式配布物のexeと `vcomp140.dll` を足す。モデルは `engines/` のものを使う
   - `waifu2x-ncnn-vulkan.exe` と `vcomp140.dll` ← [waifu2x-ncnn-vulkan 20220728](https://github.com/nihui/waifu2x-ncnn-vulkan/releases/tag/20220728)（ZIPのSHA-256: `3f60ba0b26763c602cb75178c2051bf0c46f3cc9d13975a052a902773988a34b`）。20250915はCPU処理で異常終了するため
