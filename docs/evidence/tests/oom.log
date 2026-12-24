@@ -1,0 +1,7 @@
+     device=NVIDIA GeForce GTX 1050 Ti note=GPUのメモリ不足などのため分割を128に縮小
+     status 準備中|拡大中 |GPUを確認中|分割128で再試行 拡大中 |保存中|
+ok   allocation failure shrinks tiles and stays on the gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=GPUのメモリ不足などのため分割を128に縮小
+     status 準備中|拡大中 |保存中|
+ok   next image starts with the smaller tiles
+0 failure(s)

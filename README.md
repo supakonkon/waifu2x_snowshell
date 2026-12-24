@@ -13,18 +13,25 @@
 ## 動作
 
 - 目標以上になる最小の倍率で拡大し、余りは縮小して指定サイズに合わせる。複数回拡大するときの2回目以降はノイズ除去を掛けない。
-- GPU処理に失敗したり真っ黒な画像が返ったりしたら、分割を128、64と細かくして再試行する。Real-CUGANだけは最後にCPUも試す。
-- 処理装置はGPUごとに選べる。CPUを選べるのはReal-CUGANだけで、TTAは無効になる。
+- 処理装置の「自動」は、GPUがあれば使い、なければ最初からCPUで処理する。GPUが複数あれば単体GPUを優先する。GPUやCPUを指定することもできる。
+- GPU処理に失敗したり真っ黒な画像が返ったりしたら、分割を128、64と細かくして再試行し、最後にCPUで処理する。GPU自体が使えなくなったときは、残りの画像を初めからCPUで処理する。
+- 使っている装置とCPUに切り替えた理由は、ウィンドウの一番下に出る。画像ごとの装置は「完了（GPU）」「完了（CPU）」と、マウスを重ねたときの説明に出る。
+- CPU処理はどのアルゴリズムでも使えるが、とても遅い。TTAは無効になる。
 - EXIFの向きは画素に反映する。RGB画像とWebPのICCプロファイルは引き継ぐ。その他のメタデータは引き継がない。
 - 透明部分のある画像は、JPEGを選んでもPNGで保存する。
 - WebPの出力は1辺16383pxまで。アニメーションWebPは読めない。
 
 ## ビルド
 
-[llvm-mingw](https://github.com/mstorsjo/llvm-mingw) の `bin` をPATHに入れて `./build.sh`。libwebpはsubmoduleで、初回に自動で取得する。`./build.sh test` で `build/test.exe` も作る。
+[llvm-mingw](https://github.com/mstorsjo/llvm-mingw) の `bin` をPATHに入れて `./build.sh`。CMakeとNinjaも使う。libwebpとncnnはsubmoduleで、初回に自動で取得する。`./build.sh test` で `build/test.exe` も作る。`tests/run.sh` は、GPUあり・なし・途中の故障などをWineで再現して確かめる。
 
-実行ファイルの隣に、公式配布物の中身を次のように置く。
+`build/` の `snowshell-lite.exe` と `cpu/` を同じ場所に置き、その隣に公式配布物の中身を次のように置く。
 
 - `engines/waifu2x/` ← [waifu2x-ncnn-vulkan 20250915](https://github.com/nihui/waifu2x-ncnn-vulkan/releases/tag/20250915)（ZIPのSHA-256: `7425be94b94e4c8f37a1e433ac0e0100c43790e2c37418f4b65d8235adfbdc87`）
 - `engines/realcugan/` ← [realcugan-ncnn-vulkan 20220728](https://github.com/nihui/realcugan-ncnn-vulkan/releases/tag/20220728)（ZIPのSHA-256: `c6e08d46c11704b1e3a1ada9ddd591cb5005f52f132136c8633ba25def400e01`）
 - `engines/realesrgan/` ← [Real-ESRGAN v0.2.5.0](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0) の `realesrgan-ncnn-vulkan-20220424-windows.zip` から、exe・`vcomp140.dll`・`models`（ZIPのSHA-256: `abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d`）
+- `cpu/` ← CPU処理用。`build/cpu/` の中身に、次の公式配布物のexeと `vcomp140.dll` を足す。モデルは `engines/` のものを使う
+  - `waifu2x-ncnn-vulkan.exe` と `vcomp140.dll` ← [waifu2x-ncnn-vulkan 20220728](https://github.com/nihui/waifu2x-ncnn-vulkan/releases/tag/20220728)（ZIPのSHA-256: `3f60ba0b26763c602cb75178c2051bf0c46f3cc9d13975a052a902773988a34b`）。20250915はCPU処理で異常終了するため
+  - `realcugan-ncnn-vulkan.exe` ← 上と同じ realcugan-ncnn-vulkan 20220728
+
+`build/cpu/` の `realesrgan-cpu.exe` は、公式のReal-ESRGANにないCPU処理を [ncnn](https://github.com/Tencent/ncnn)（BSD-3-Clause）で行うもの。`vulkan-1.dll` は「GPUは0個」と答えるだけの代用品で、Vulkanが入っていないPCでも上の2つのexeを起動させる。`libomp.dll` はllvm-mingwの付属品（Apache-2.0 with LLVM Exceptions）。

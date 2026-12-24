@@ -1,0 +1,34 @@
+ok   no usable gpu
+     device=CPU note=使えるGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+ok   auto starts on cpu with a reason
+     device=CPU note=使えるGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+ok   auto starts on cpu with a reason
+     device=CPU note=使えるGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+ok   auto starts on cpu with a reason
+     device=CPU note=使えるGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+ok   auto starts on cpu with a reason
+     device=CPU note=使えるGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+ok   auto starts on cpu with a reason
+     device=CPU note=使えるGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+ok   auto starts on cpu with a reason
+     device=CPU note=使えるGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+ok   auto starts on cpu with a reason
+     device=CPU note=使えるGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+ok   auto starts on cpu with a reason
+     device=CPU note=使えるGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+ok   auto starts on cpu with a reason
+     device=CPU note=CPUではTTAなし
+     status 準備中|CPU 拡大中 |保存中|
+ok   explicit cpu, tta reported as ignored
+     status 準備中|CPU 拡大中 |
+ok   cancel kills a running cpu engine
+0 failure(s)

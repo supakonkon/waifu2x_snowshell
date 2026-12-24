@@ -1,0 +1,37 @@
+     0 Intel UHD Graphics 630 kind 1
+     1 NVIDIA GeForce GTX 1050 Ti kind 0
+ok   integrated and discrete gpu recognised
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+ok   auto uses the discrete gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+ok   auto uses the discrete gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+ok   auto uses the discrete gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+ok   auto uses the discrete gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+ok   auto uses the discrete gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+ok   auto uses the discrete gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+ok   auto uses the discrete gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+ok   auto uses the discrete gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+ok   auto uses the discrete gpu
+     device=Intel UHD Graphics 630 note=
+     status 準備中|拡大中 |保存中|
+ok   explicit integrated gpu is respected
+     device=CPU note=指定したGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+ok   missing explicit gpu falls to cpu with a reason
+0 failure(s)

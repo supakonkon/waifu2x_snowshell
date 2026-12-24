@@ -1,4 +1,5 @@
-// 使い方: test.exe <作業フォルダー>  （exeの隣にengines\が必要。GPUがなければCPUで動く）
+// 使い方: test.exe <作業フォルダー> [項目] [制御ファイル]  （exeの隣にengines\とcpu\が必要）
+// 項目を省くと、装置によらない全般の確認。装置の項目は tests/run.sh が環境を作って呼ぶ。
 #include <cstdio>
 #include <objbase.h>
 #include <wincodec.h>
@@ -70,10 +71,119 @@ bool Same(std::wstring a, std::wstring b) {
     return !px[0].empty() && px[0] == px[1];
 }
 
+void Print(const std::wstring& s) { char b[4096]; WideCharToMultiByte(CP_UTF8, 0, s.c_str(), -1, b, sizeof b, nullptr, nullptr); printf("     %s\n", b); fflush(stdout); }
+bool Has(const std::wstring& s, const wchar_t* part) { return s.find(part) != std::wstring::npos; }
+
+// 装置の切り替え。1050 Tiの名前と故障は、tests/fakegpu.cがソフトウェアVulkanに見せかけたもの。
+void Devices(const std::wstring& dir, const std::wstring& what, const std::wstring& control) {
+    const auto& A = Algorithms();
+    const std::wstring name = L"NVIDIA GeForce GTX 1050 Ti", in = dir + L"\\in.png";
+    auto set = [&](const char* text) { FILE* f = _wfopen(control.c_str(), L"wb"); fputs(text, f); fclose(f); };
+    std::atomic<bool> cancel{false};
+    std::wstring seen, devices;
+    Batch batch;
+    auto begin = [&] { batch = {}; devices.clear(); batch.device = [&](const std::wstring& d) { devices += d + L"|"; }; };
+    auto run = [&](Settings s, const std::wstring& path) {
+        seen.clear();
+        Result r;
+        s.target = {false, 2};
+        try {
+            r = Upscale({path, L""}, s, cancel, batch, [&](const std::wstring& t) { if (t.find(L'%') == std::wstring::npos) seen += t + L"|"; });
+            Print(L"device=" + r.device + L" note=" + r.note);
+        } catch (const ImageError& e) { Print(L"error: " + e.message); }
+        catch (const Cancelled&) { r.device = L"cancelled"; }
+        Print(L"status " + seen);
+        return r;
+    };
+    auto good = [&](const Result& r, Size size) { return !r.path.empty() && ReadSize(r.path) == size && Corners(r.path) == "RGBW"; };
+    Make(in, 64, 48, false);
+    begin();
+    Settings s;
+    if (what == L"gpu") {
+        const auto gpus = ListGpus();
+        for (const Gpu& g : gpus) Print(g.id + L" " + g.name + L" kind " + std::to_wstring((int)g.kind));
+        Expect(gpus.size() == 2 && gpus[0].kind == GpuKind::Integrated && gpus[1].kind == GpuKind::Discrete, "integrated and discrete gpu recognised");
+        for (size_t i = 0; i < A.size(); ++i) {
+            begin();
+            s.algorithm = i; s.noise = A[i].noises[0].level;
+            const Result r = run(s, in);
+            Expect(good(r, {128, 96}) && !r.cpu && r.device == name && r.note.empty() && devices == name + L"|", "auto uses the discrete gpu");
+        }
+        begin(); s = {}; s.gpu = L"0";
+        Expect(run(s, in).device == gpus[0].name, "explicit integrated gpu is respected");
+        begin(); s.gpu = L"7";
+        const Result r = run(s, in);
+        Expect(good(r, {128, 96}) && r.cpu && Has(r.note, L"指定したGPUが見つかりません"), "missing explicit gpu falls to cpu with a reason");
+    } else if (what == L"none") {
+        const auto gpus = ListGpus();
+        Expect(!PickGpu(gpus), "no usable gpu");
+        for (size_t i = 0; i < A.size(); ++i) {
+            begin();
+            s = {}; s.algorithm = i; s.noise = A[i].noises[0].level;
+            Result r = run(s, in);
+            Expect(good(r, {128, 96}) && r.cpu && r.device == L"CPU" && Has(r.note, L"使えるGPUが見つかりません") && !Has(seen, L"再試行") && Has(devices, L"使えるGPUが見つかりません"), "auto starts on cpu with a reason");
+        }
+        begin(); s = {}; s.gpu = L"-1"; s.tta = true;
+        const Result r = run(s, in);
+        Expect(good(r, {128, 96}) && r.note == L"CPUではTTAなし" && devices == L"CPU|", "explicit cpu, tta reported as ignored");
+        begin(); s = {}; s.algorithm = 6;
+        const std::wstring big = dir + L"\\big.png";
+        Make(big, 1600, 1200, false);
+        HANDLE t = CreateThread(nullptr, 0, [](void* c) -> DWORD { Sleep(4000); *(std::atomic<bool>*)c = true; return 0; }, &cancel, 0, nullptr);
+        const ULONGLONG start = GetTickCount64();
+        Expect(run(s, big).device == L"cancelled" && GetTickCount64() - start < 9000, "cancel kills a running cpu engine");
+        CloseHandle(t);
+    } else if (what == L"oom") {
+        const std::wstring wide = dir + L"\\wide.png";
+        Make(wide, 480, 360, false);
+        set("maxalloc 40000000");
+        Result r = run(s, wide);
+        Expect(good(r, {960, 720}) && r.device == name && Has(r.note, L"縮小") && Has(seen, L"再試行"), "allocation failure shrinks tiles and stays on the gpu");
+        r = run(s, wide);
+        Expect(good(r, {960, 720}) && r.device == name && Has(r.note, L"縮小") && !Has(seen, L"再試行"), "next image starts with the smaller tiles");
+    } else if (what == L"lost") {
+        set("ok");
+        Expect(run(s, in).device == name, "first image on the gpu");
+        set("gone");
+        Result r = run(s, in);
+        Expect(good(r, {128, 96}) && r.cpu && Has(r.note, L"使えなくなり") && !Has(seen, L"再試行"), "vanished gpu switches to cpu without pointless retries");
+        Expect(Has(devices, (name + L"|CPU（" + name).c_str()), "device change is announced");
+        r = run(s, in);
+        Expect(good(r, {128, 96}) && r.cpu && Has(r.note, L"使えなくなり") && !Has(seen, L"再試行") && !Has(seen, L"確認中"), "rest of the batch goes straight to cpu");
+        begin(); set("ok");
+        Expect(run(s, in).device == name, "a new batch tries the gpu again");
+    } else if (what == L"broken") {   // 一覧には出るが、処理は途中で必ず失敗する
+        for (size_t i : {(size_t)0, (size_t)3, (size_t)7}) {
+            set("allow 2"); begin();
+            s = {}; s.algorithm = i;
+            if (i == 7) s.gpu = L"0";   // 明示選択でも同じ
+            Result r = run(s, in);
+            Expect(good(r, {128, 96}) && r.cpu && Has(seen, L"分割128") && Has(seen, L"分割64") && Has(r.note, L"使えなくなり"), "device lost: smaller tiles, then cpu");
+            r = run(s, in);
+            Expect(good(r, {128, 96}) && r.cpu && !Has(seen, L"再試行") && !Has(seen, L"確認中"), "no more gpu attempts in the batch");
+        }
+    } else if (what == L"image") {   // この画像だけ確保が大きくて失敗し、見本や次の画像は通る
+        const std::wstring strip = dir + L"\\strip.png";
+        Make(strip, 24000, 64, false);
+        set("maxalloc 17000000");
+        s.algorithm = 1;
+        Result r = run(s, strip);
+        Expect(good(r, {48000, 128}) && r.cpu && Has(r.note, L"この画像は"), "image-specific failure goes to cpu");
+        Expect(!batch.gpu.id.empty() && devices == name + L"|", "gpu is not written off");
+        r = run(s, in);
+        Expect(good(r, {128, 96}) && r.device == name && r.note.empty(), "next image is back on the gpu");
+    } else Expect(false, "unknown item");
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc < 2) return 2;
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const std::wstring dir = argv[1];
+    if (argc > 2) {
+        Devices(dir, argv[2], argc > 3 ? argv[3] : L"");
+        printf("%d failure(s)\n", failures);
+        return failures != 0;
+    }
     const auto& A = Algorithms();
 
     for (const auto& a : A) for (const auto& n : a.noises) for (double f : {1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 8.0, 16.0}) {
@@ -82,7 +192,7 @@ int wmain(int argc, wchar_t** argv) {
         bool available = true;
         for (const Pass& p : PlanPasses(a, n.level, in, out)) {
             total *= p.scale;
-            const std::wstring e = EnginePath(a);
+            const std::wstring e = EnginePath(a, false);
             std::wstring m = e.substr(0, e.find_last_of(L'\\') + 1) + a.model + L"\\";
             if (std::wstring(a.engine) == L"waifu2x") m += (p.noise < 0 ? L"" : L"noise" + std::to_wstring(p.noise) + L"_") + std::wstring(p.scale == 1 ? L"model" : L"scale2.0x_model");
             else if (a.esrgan()) { m = e.substr(0, e.find_last_of(L'\\') + 1) + L"models\\" + a.model; if (std::wstring(a.model) == L"realesr-animevideov3") m += L"-x" + std::to_wstring(p.scale); available = available && (m.find(L"x4plus") == std::wstring::npos || p.scale == 4); }
@@ -107,9 +217,10 @@ int wmain(int argc, wchar_t** argv) {
 
     std::atomic<bool> cancel{false};
     std::wstring seen;
-    size_t step = 0;
+    Batch batch;
     auto run = [&](const std::wstring& in, Settings s, const std::wstring& folder = L"") {
-        try { return Upscale({in, folder}, s, cancel, step, [&](const std::wstring& t) { seen += t + L"|"; }); }
+        batch = {};
+        try { return Upscale({in, folder}, s, cancel, batch, [&](const std::wstring& t) { seen += t + L"|"; }).path; }
         catch (const ImageError& e) { printf("     error: "); for (wchar_t c : e.message) c < 128 ? printf("%c", (char)c) : printf("\\u%04x", c); puts(""); return std::wstring(L"!"); }
         catch (const Cancelled&) { return std::wstring(L"cancelled"); }
     };
@@ -180,8 +291,15 @@ int wmain(int argc, wchar_t** argv) {
     s = {}; s.noise = 0; s.target = {false, 2};
     if (!gpus.empty()) { s.gpu = gpus[0].id; Expect(run(jp, s) != L"!", "explicit gpu"); }
     Expect(!gpus.empty(), "gpu listed");
-    s.gpu = L"-1"; Expect(run(jp, s) == L"!", "waifu2x on cpu refused");
-    s.algorithm = 3; s.tta = true; Expect(run(jp, s) != L"!", "cugan on cpu, tta ignored");
+    s.gpu = L"-1";
+    for (size_t i = 0; i < A.size(); ++i) {
+        s.algorithm = i; s.noise = A[i].noises.back().level;
+        r = run(jp, s);
+        Expect(r != L"!" && ReadSize(r) == Size{128, 96} && Corners(r) == "RGBW", "every algorithm on cpu");
+        s.algorithm = i; r = run(alpha, s);
+        Expect(r != L"!" && ReadSize(r) == Size{128, 96} && Corners(r) == "R-BW", "every algorithm on cpu with transparency");
+    }
+    s.algorithm = 3; s.noise = 0; s.tta = true; Expect(run(jp, s) != L"!", "cugan on cpu, tta ignored");
     s = {};
     s.format = Format::Png; s.target = {true, 32};
     Expect(run(jp, s) == L"!", "refuses to shrink");

@@ -1,0 +1,87 @@
+ok   all algorithm/noise/scale plans reach target with an existing model
+ok   long edge landscape
+ok   long edge portrait
+     orientation 1: RGBW
+ok   exif orientation
+     orientation 2: GRWB
+ok   exif orientation
+     orientation 3: WBGR
+ok   exif orientation
+     orientation 4: BWRG
+ok   exif orientation
+     orientation 5: RBGW
+ok   exif orientation
+     orientation 6: BRWG
+ok   exif orientation
+     orientation 7: WGBR
+ok   exif orientation
+     orientation 8: GWRB
+ok   exif orientation
+     algorithm 0
+ok   real engine x2
+     algorithm 1
+ok   real engine x2
+     algorithm 2
+ok   real engine x2
+     algorithm 3
+ok   real engine x2
+     algorithm 4
+ok   real engine x2
+     algorithm 5
+ok   real engine x2
+     algorithm 6
+ok   real engine x2
+     algorithm 7
+ok   real engine x2
+     algorithm 8
+ok   real engine x2
+ok   never overwrites
+ok   waifu2x long edge via 2 passes and downscale
+ok   cugan noise 2 x3 via 2 passes, nested output
+ok   denoise only x1
+ok   jpeg x1.5
+ok   alpha kept; jpeg falls back to png
+ok   webp output is pixel-identical to png output
+ok   webp input to webp output
+ok   webp thumbnail
+ok   webp output is pixel-identical to png output
+ok   webp input to webp output
+ok   webp thumbnail
+ok   webp exif orientation
+ok   noisy transparent webp is lossless including hidden colours
+ok   icc carried from webp to webp
+ok   esrgan x2 with transparency
+     error: WebP\u306f1\u8fba16383px\u307e\u3067\u3067\u3059\u3002PNG\u3092\u9078\u3093\u3067\u304f\u3060\u3055\u3044
+ok   webp size limit reported before work
+     gpu 0: NVIDIA GeForce GTX 1050 Ti
+ok   explicit gpu
+ok   gpu listed
+ok   every algorithm on cpu
+ok   every algorithm on cpu with transparency
+ok   every algorithm on cpu
+ok   every algorithm on cpu with transparency
+ok   every algorithm on cpu
+ok   every algorithm on cpu with transparency
+ok   every algorithm on cpu
+ok   every algorithm on cpu with transparency
+ok   every algorithm on cpu
+ok   every algorithm on cpu with transparency
+ok   every algorithm on cpu
+ok   every algorithm on cpu with transparency
+ok   every algorithm on cpu
+ok   every algorithm on cpu with transparency
+ok   every algorithm on cpu
+ok   every algorithm on cpu with transparency
+ok   every algorithm on cpu
+ok   every algorithm on cpu with transparency
+ok   cugan on cpu, tta ignored
+     error: \u5143\u753b\u50cf\u304c\u6307\u5b9a\u30b5\u30a4\u30ba\u3088\u308a\u5927\u304d\u3044\u305f\u3081\u51e6\u7406\u3057\u307e\u305b\u3093
+ok   refuses to shrink
+ok   genuinely black input accepted
+     error: \u753b\u50cf\u3092\u8aad\u3081\u307e\u305b\u3093\uff1a0x88982F50
+ok   broken input reported
+ok   cancel before engine
+ok   cancel kills running engine
+ok   no leftovers in output folder
+ok   no leftovers in output folder
+0 failure(s)

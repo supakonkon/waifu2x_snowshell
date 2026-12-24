@@ -9,12 +9,12 @@
 #include "Upscale.h"
 
 namespace {
-enum { ID_LIST = 100, ID_ALGORITHM, ID_NOISE, ID_TTA, ID_BY_SCALE, ID_SCALE, ID_BY_EDGE, ID_EDGE, ID_FORMAT, ID_START, ID_STOP, ID_CLEAR, ID_PROGRESS, ID_STATUS, ID_GPU };
-const UINT WM_ITEM = WM_APP + 1, WM_FINISHED = WM_APP + 2, WM_THUMBNAIL = WM_APP + 3, WM_GPUS = WM_APP + 4;
+enum { ID_LIST = 100, ID_ALGORITHM, ID_NOISE, ID_TTA, ID_BY_SCALE, ID_SCALE, ID_BY_EDGE, ID_EDGE, ID_FORMAT, ID_START, ID_STOP, ID_CLEAR, ID_PROGRESS, ID_STATUS, ID_GPU, ID_DEVICE };
+const UINT WM_ITEM = WM_APP + 1, WM_FINISHED = WM_APP + 2, WM_THUMBNAIL = WM_APP + 3, WM_GPUS = WM_APP + 4, WM_DEVICE = WM_APP + 5;
 const int Edge = 150, CellW = 176, CellH = 200;   // 96dpiでの縮小画像とマスの大きさ
 
-struct Item { Job job; Size size; std::wstring output, status; bool finished = false, failed = false; unsigned id = 0; HBITMAP picture = nullptr; Size pictureSize; };
-struct Update { size_t index; std::wstring text; bool finished, failed; };
+struct Item { Job job; Size size; std::wstring output, status, detail; bool finished = false, failed = false, slow = false; unsigned id = 0; HBITMAP picture = nullptr; Size pictureSize; };
+struct Update { size_t index; std::wstring text; bool finished, failed; std::wstring detail; bool slow; };   // slowはGPUのはずがCPUになったもの
 struct Picture { unsigned id; std::vector<BYTE> pixels; Size size; };
 
 HWND window;
@@ -30,7 +30,9 @@ unsigned nextId = 0;
 std::vector<Gpu> gpus;
 std::wstring savedGpu;
 std::atomic<bool> cancel{false};
-bool running = false, closing = false;
+bool running = false, closing = false, probed = false;
+bool warnDevice = false;   // 装置の行を目立たせる
+std::atomic<unsigned> doneOnCpu{0};
 std::wstring ini;
 
 HWND Get(int id) { return GetDlgItem(window, id); }
@@ -40,12 +42,27 @@ bool Checked(int id) { return SendMessageW(Get(id), BM_GETCHECK, 0, 0) == BST_CH
 void Check(int id, bool on) { SendMessageW(Get(id), BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0); }
 std::wstring Text(int id) { wchar_t s[64] = {}; GetWindowTextW(Get(id), s, 64); return s; }
 void Status(const std::wstring& s) { SetWindowTextW(Get(ID_STATUS), s.c_str()); }
+void ShowDevice(const std::wstring& s, bool warn) {
+    warnDevice = warn;
+    SetWindowTextW(Get(ID_DEVICE), s.c_str());
+    InvalidateRect(Get(ID_DEVICE), nullptr, TRUE);
+}
 std::wstring Describe(Size s) { return std::to_wstring(s.w) + L" × " + std::to_wstring(s.h); }
 
 HWND Add(const wchar_t* type, const wchar_t* text, DWORD style, int id, DWORD ex = 0) {
     HWND h = CreateWindowExW(ex, type, text, WS_CHILD | WS_VISIBLE | style, 0, 0, 10, 10, window, (HMENU)(INT_PTR)id, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(h, WM_SETFONT, (WPARAM)font, TRUE);
     return h;
+}
+
+// 開始前に、どの装置で処理するかを示す
+void PreviewDevice() {
+    const int i = Selected(ID_GPU);   // 自動、GPU…、CPUの順
+    const Gpu* gpu = i <= 0 ? PickGpu(gpus) : i <= (int)gpus.size() ? &gpus[i - 1] : nullptr;
+    if (i > (int)gpus.size()) ShowDevice(L"CPUで処理します（とても遅い。TTAは使えません）", false);
+    else if (!probed) ShowDevice(L"使えるGPUを調べています…", false);
+    else if (gpu) ShowDevice(gpu->name + L" で処理します（失敗したらCPUに切り替え）", false);
+    else ShowDevice(L"使えるGPUが見つからないため、CPUで処理します（とても遅い。TTAは使えません）", true);
 }
 
 bool ReadTarget(Target& t) {
@@ -167,8 +184,8 @@ void AddPaths(const std::vector<std::wstring>& paths) {
     Status(std::to_wstring(items.size()) + L" 枚" + (bad ? L"（読めないもの " + std::to_wstring(bad) + L" 件は除外）" : L""));
 }
 
-void Post(size_t index, const std::wstring& text, bool finished, bool failed = false) {
-    auto* u = new Update{index, text, finished, failed};
+void Post(size_t index, const std::wstring& text, bool finished, bool failed = false, const std::wstring& detail = L"", bool slow = false) {
+    auto* u = new Update{index, text, finished, failed, detail, slow};
     if (!PostMessageW(window, WM_ITEM, 0, (LPARAM)u)) delete u;
 }
 
@@ -184,19 +201,22 @@ void Start() {
         MessageBoxW(window, L"倍率は1～16、長辺は1～65535の整数で指定してください。", L"Snowshell Lite", MB_ICONINFORMATION);
         return;
     }
-    const std::wstring exe = EnginePath(Algorithms()[s.algorithm]);
-    if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
+    for (bool cpu : {false, true}) {   // 途中でCPUに切り替わることもあるので両方要る
+        const std::wstring exe = EnginePath(Algorithms()[s.algorithm], cpu);
+        if (GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES) continue;
         MessageBoxW(window, (L"エンジンが見つかりません。\n" + exe).c_str(), L"Snowshell Lite", MB_ICONERROR);
         return;
     }
     std::vector<Job> jobs;
     for (size_t i = 0; i < items.size(); ++i) {
-        items[i].finished = items[i].failed = false;
+        items[i].finished = items[i].failed = items[i].slow = false;
+        items[i].detail.clear();
         items[i].status = L"待機";
         jobs.push_back(items[i].job);
     }
     InvalidateRect(Get(ID_LIST), nullptr, FALSE);
     cancel = false;
+    doneOnCpu = 0;
     running = true;
     SendMessageW(Get(ID_PROGRESS), PBM_SETRANGE32, 0, (LPARAM)jobs.size());
     SendMessageW(Get(ID_PROGRESS), PBM_SETPOS, 0, 0);
@@ -205,15 +225,20 @@ void Start() {
     worker = std::thread([jobs, s] {
         const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         unsigned done = 0, failed = 0;
-        size_t tileStep = 0;
+        Batch batch;
+        batch.device = [&batch](const std::wstring& name) {
+            auto* text = new std::wstring(name);
+            if (!PostMessageW(window, WM_DEVICE, !batch.reason.empty(), (LPARAM)text)) delete text;
+        };
         for (size_t i = 0; i < jobs.size() && !cancel; ++i) {
             try {
                 std::wstring last;
-                Upscale(jobs[i], s, cancel, tileStep, [&](const std::wstring& t) {
+                const Result r = Upscale(jobs[i], s, cancel, batch, [&](const std::wstring& t) {
                     if (t != last) Post(i, last = t, false);
                 });
                 ++done;
-                Post(i, L"完了", true);
+                doneOnCpu += r.cpu;
+                Post(i, r.cpu ? L"完了（CPU）" : L"完了（GPU）", true, false, r.device + (r.note.empty() ? L"" : L"\n" + r.note), r.cpu && s.gpu != L"-1");
             } catch (const Cancelled&) {
                 Post(i, L"中止", false);
             } catch (const ImageError& e) {
@@ -291,7 +316,7 @@ LRESULT DrawItem(NMLVCUSTOMDRAW* d) {
     SetTextColor(dc, RGB(32, 32, 32));
     DrawTextW(dc, (item.output.empty() ? Describe(item.size) : L"→ " + item.output).c_str(), -1, &line, style);
     OffsetRect(&line, 0, Px(18));
-    SetTextColor(dc, item.failed ? RGB(192, 32, 32) : item.finished ? RGB(16, 124, 16) : item.status == L"待機" ? RGB(120, 120, 120) : RGB(0, 95, 184));
+    SetTextColor(dc, item.failed ? RGB(192, 32, 32) : item.slow ? RGB(176, 88, 0) : item.finished ? RGB(16, 124, 16) : item.status == L"待機" ? RGB(120, 120, 120) : RGB(0, 95, 184));
     DrawTextW(dc, item.status.c_str(), -1, &line, style);
     SelectObject(dc, oldFont);
     return CDRF_SKIPDEFAULT;
@@ -368,7 +393,9 @@ void Create() {
     Add(L"BUTTON", L"一覧を空にする", WS_TABSTOP, ID_CLEAR);
     Add(PROGRESS_CLASSW, L"", 0, ID_PROGRESS);
     Add(L"STATIC", L"画像かフォルダーをドロップしてください", SS_CENTERIMAGE | SS_ENDELLIPSIS, ID_STATUS);
+    Add(L"STATIC", L"", SS_CENTERIMAGE | SS_ENDELLIPSIS | SS_NOPREFIX, ID_DEVICE);
     Load();
+    PreviewDevice();
     RefreshControls();
     DragAcceptFiles(window, TRUE);
     painter = std::thread(PaintLoop);
@@ -381,7 +408,7 @@ void Create() {
 void Layout() {
     RECT r;
     GetClientRect(window, &r);
-    const int w = MulDiv(r.right, 96, dpi), h = MulDiv(r.bottom, 96, dpi), top = h - 194;
+    const int w = MulDiv(r.right, 96, dpi), h = MulDiv(r.bottom, 96, dpi), top = h - 216;
     auto place = [](int id, int x, int y, int cx, int cy) { MoveWindow(Get(id), Px(x), Px(y), Px(cx), Px(cy), TRUE); };
     place(ID_LIST, 12, 12, w - 24, top - 22);
     place(201, 12, top, 90, 26);       place(ID_ALGORITHM, 104, top, 270, 300);
@@ -397,6 +424,7 @@ void Layout() {
     place(ID_START, w - 146, top + 108, 134, 32);
     place(ID_PROGRESS, 12, top + 150, w - 24, 8);
     place(ID_STATUS, 12, top + 162, w - 24, 24);
+    place(ID_DEVICE, 12, top + 184, w - 24, 24);
 }
 
 LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
@@ -409,10 +437,11 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         Layout();
         return 0;
     case WM_GETMINMAXINFO:
-        ((MINMAXINFO*)lp)->ptMinTrackSize = {Px(740), Px(480)};
+        ((MINMAXINFO*)lp)->ptMinTrackSize = {Px(740), Px(502)};
         return 0;
     case WM_CTLCOLORSTATIC:
         SetBkMode((HDC)wp, TRANSPARENT);
+        if (warnDevice && (HWND)lp == Get(ID_DEVICE)) SetTextColor((HDC)wp, RGB(176, 88, 0));
         return (LRESULT)GetSysColorBrush(COLOR_BTNFACE);
     case WM_DROPFILES: {
         HDROP d = (HDROP)wp;
@@ -436,6 +465,7 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
             if (HIWORD(wp) == CBN_SELCHANGE) {
                 const int i = Selected(ID_GPU);
                 savedGpu = i <= 0 ? L"" : i <= (int)gpus.size() ? gpus[i - 1].name : L"CPU";
+                PreviewDevice();
             }
             break;
         case ID_BY_SCALE: case ID_BY_EDGE:
@@ -460,7 +490,7 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
             auto* tip = (NMLVGETINFOTIPW*)lp;
             if (tip->iItem >= 0 && (size_t)tip->iItem < items.size()) {
                 const Item& i = items[tip->iItem];
-                const std::wstring text = i.job.input.substr(i.job.input.find_last_of(L'\\') + 1) + L"\n" + Describe(i.size) + L"\n" + i.status;
+                const std::wstring text = i.job.input.substr(i.job.input.find_last_of(L'\\') + 1) + L"\n" + Describe(i.size) + L"\n" + i.status + (i.detail.empty() ? L"" : L"\n" + i.detail);
                 lstrcpynW(tip->pszText, text.c_str(), tip->cchTextMax);
             }
             return 0;
@@ -480,6 +510,8 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         std::unique_ptr<Update> u((Update*)lp);
         items[u->index].status = u->text;
         items[u->index].failed = u->failed;
+        items[u->index].detail = u->detail;
+        items[u->index].slow = u->slow;
         if (u->failed) Status(u->text);
         if (u->finished) {
             items[u->index].finished = true;
@@ -509,14 +541,21 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
     case WM_GPUS: {
         std::unique_ptr<std::vector<Gpu>> found((std::vector<Gpu>*)lp);
         gpus = *found;
+        probed = true;
         FillGpus();
+        if (!running) PreviewDevice();
+        return 0;
+    }
+    case WM_DEVICE: {
+        std::unique_ptr<std::wstring> text((std::wstring*)lp);
+        ShowDevice(L"処理装置：" + *text, wp != 0);
         return 0;
     }
     case WM_FINISHED:
         worker.join();
         running = false;
         if (closing) { DestroyWindow(h); return 0; }
-        Status((cancel ? L"中止：成功 " : L"終了：成功 ") + std::to_wstring(wp) + L" 枚、失敗 " + std::to_wstring(lp) + L" 枚");
+        Status((cancel ? L"中止：成功 " : L"終了：成功 ") + std::to_wstring(wp) + L" 枚" + (doneOnCpu ? L"（うちCPU " + std::to_wstring(doneOnCpu) + L" 枚）" : L"") + L"、失敗 " + std::to_wstring(lp) + L" 枚");
         RefreshControls();
         FlashWindow(h, TRUE);
         return 0;
@@ -555,7 +594,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     c.lpszClassName = L"SnowshellLite";
     RegisterClassW(&c);
     HWND h = CreateWindowExW(0, c.lpszClassName, L"Snowshell Lite", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
-        Px(820), Px(680), nullptr, nullptr, instance, nullptr);
+        Px(820), Px(702), nullptr, nullptr, instance, nullptr);
     if (!h) return 1;
     ShowWindow(h, show);
 

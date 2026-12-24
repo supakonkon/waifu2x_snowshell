@@ -1,0 +1,9 @@
+software: exit 0 ok 12 FAIL 0
+gpu: exit 0 ok 12 FAIL 0
+general: exit 0 ok 65 FAIL 0
+none: exit 0 ok 12 FAIL 0
+nodll: exit 0 ok 12 FAIL 0
+oom: exit 0 ok 2 FAIL 0
+lost: exit 0 ok 5 FAIL 0
+broken: exit 0 ok 6 FAIL 0
+image: exit 0 ok 3 FAIL 0

@@ -341,6 +341,22 @@ void Normalize(const std::wstring& in, const std::wstring& png) {
     Save(f.Get(), Upright(f.Get(), Load(f.Get(), in)).Get(), png, Format::Png, {});
 }
 
+std::vector<BYTE> ReadPixels(const std::wstring& path, Size& size) {
+    auto f = Factory();
+    auto source = Convert(Load(f.Get(), path).source.Get(), GUID_WICPixelFormat32bppBGRA);
+    Check(source->GetSize(&size.w, &size.h), L"画像を読めません");
+    std::vector<BYTE> pixels((size_t)size.w * size.h * 4);
+    Check(source->CopyPixels(nullptr, size.w * 4, (UINT)pixels.size(), pixels.data()), L"画像を読めません");
+    return pixels;
+}
+
+void WritePixels(const std::wstring& png, Size size, const std::vector<BYTE>& pixels, bool alpha) {
+    auto f = Factory();
+    ComPtr<IWICBitmap> bitmap;
+    Check(f->CreateBitmapFromMemory(size.w, size.h, GUID_WICPixelFormat32bppBGRA, size.w * 4, (UINT)pixels.size(), const_cast<BYTE*>(pixels.data()), &bitmap), L"画像を書き出せません");
+    Save(f.Get(), Convert(bitmap.Get(), alpha ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat24bppBGR).Get(), png, Format::Png, {});
+}
+
 void SaveFinal(const std::wstring& in, const std::wstring& out, Size size, Format format, const std::wstring& original) {
     auto f = Factory();
     const Loaded image = Load(f.Get(), in);

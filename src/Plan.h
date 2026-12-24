@@ -28,8 +28,6 @@ struct Algorithm {
     }
     // 2段目以降で使う、追加のノイズ除去をしない設定
     bool esrgan() const { return std::wstring(engine) == L"realesrgan"; }
-    // 同梱エンジンのうちCPUで動くのはReal-CUGANだけ（waifu2xは異常終了、Real-ESRGANは非対応）
-    bool cpu() const { return std::wstring(engine) == L"realcugan"; }
     int neutral(int noise) const {
         return noises.size() == 1 ? noises[0].level : (noise == 0 && std::wstring(engine) == L"realcugan") ? 0 : -1;
     }

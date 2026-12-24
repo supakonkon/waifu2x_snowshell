@@ -1,0 +1,19 @@
+     device=CPU note=NVIDIA GeForce GTX 1050 Ti が使えなくなりCPUに切り替え：GPU処理に失敗：vkQueueSubmit failed -4
+     status 準備中|拡大中 |GPUを確認中|分割128で再試行 拡大中 |GPUを確認中|分割64で再試行 拡大中 |GPUを確認中|CPU 拡大中 |保存中|
+ok   device lost: smaller tiles, then cpu
+     device=CPU note=NVIDIA GeForce GTX 1050 Ti が使えなくなりCPUに切り替え：GPU処理に失敗：vkQueueSubmit failed -4
+     status 準備中|CPU 拡大中 |保存中|
+ok   no more gpu attempts in the batch
+     device=CPU note=NVIDIA GeForce GTX 1050 Ti が使えなくなりCPUに切り替え：GPU処理に失敗：vkQueueSubmit failed -4
+     status 準備中|拡大中 |GPUを確認中|分割128で再試行 拡大中 |GPUを確認中|分割64で再試行 拡大中 |GPUを確認中|CPU 拡大中 |保存中|
+ok   device lost: smaller tiles, then cpu
+     device=CPU note=NVIDIA GeForce GTX 1050 Ti が使えなくなりCPUに切り替え：GPU処理に失敗：vkQueueSubmit failed -4
+     status 準備中|CPU 拡大中 |保存中|
+ok   no more gpu attempts in the batch
+     device=CPU note=NVIDIA GeForce GTX 1050 Ti が使えなくなりCPUに切り替え：GPU処理に失敗：vkQueueSubmit failed -4
+     status 準備中|拡大中 |GPUを確認中|分割128で再試行 拡大中 |GPUを確認中|分割64で再試行 拡大中 |GPUを確認中|CPU 拡大中 |保存中|
+ok   device lost: smaller tiles, then cpu
+     device=CPU note=NVIDIA GeForce GTX 1050 Ti が使えなくなりCPUに切り替え：GPU処理に失敗：vkQueueSubmit failed -4
+     status 準備中|CPU 拡大中 |保存中|
+ok   no more gpu attempts in the batch
+0 failure(s)
