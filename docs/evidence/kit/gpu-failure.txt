@@ -1,0 +1,68 @@
+﻿Snowshell Lite 実機確認
+終わるまでこの窓を閉じないでください。数分から数十分かかります。
+
+■ 検出したGPU
+  0： NVIDIA GeForce GTX 1050 Ti（単体GPU）
+  自動で使う装置： NVIDIA GeForce GTX 1050 Ti
+
+■ 自動（200×150 を2倍）
+[CPUに切替] waifu2x　イラスト（cunet）
+    装置 CPU / 11.4 秒 / 元画像との平均差 1.8
+    経過 分割128で再試行 →分割64で再試行 →CPU 
+    備考 NVIDIA GeForce GTX 1050 Ti が使えなくなりCPUに切り替え：GPU処理に失敗：vkQueueSubmit failed -4
+[CPUに切替] waifu2x　イラスト・高速（upconv_7）
+    装置 CPU / 10.4 秒 / 元画像との平均差 2.7
+    経過 分割128で再試行 →分割64で再試行 →CPU 
+    備考 NVIDIA GeForce GTX 1050 Ti が使えなくなりCPUに切り替え：GPU処理に失敗：vkQueueSubmit failed -4
+[CPUに切替] waifu2x　写真（upconv_7）
+    装置 CPU / 10.9 秒 / 元画像との平均差 2.4
+    経過 分割128で再試行 →分割64で再試行 →CPU 
+    備考 NVIDIA GeForce GTX 1050 Ti が使えなくなりCPUに切り替え：GPU処理に失敗：vkQueueSubmit failed -4
+[CPUに切替] Real-CUGAN　標準（se）
+    装置 CPU / 6.2 秒 / 元画像との平均差 3.7
+    経過 分割128で再試行 →分割64で再試行 →CPU 
+    備考 NVIDIA GeForce GTX 1050 Ti が使えなくなりCPUに切り替え：GPU処理に失敗：vkQueueSubmit failed -4
+[CPUに切替] Real-CUGAN　Pro
+    装置 CPU / 5.7 秒 / 元画像との平均差 3.6
+    経過 分割128で再試行 →分割64で再試行 →CPU 
+    備考 NVIDIA GeForce GTX 1050 Ti が使えなくなりCPUに切り替え：GPU処理に失敗：vkQueueSubmit failed -4
+[CPUに切替] Real-CUGAN　nose
+    装置 CPU / 5.4 秒 / 元画像との平均差 4.3
+    経過 分割128で再試行 →分割64で再試行 →CPU 
+    備考 NVIDIA GeForce GTX 1050 Ti が使えなくなりCPUに切り替え：GPU処理に失敗：vkQueueSubmit failed -4
+[CPUに切替] Real-ESRGAN　イラスト（x4plus-anime）
+    装置 CPU / 7.7 秒 / 元画像との平均差 5.2
+    経過 分割128で再試行 →分割64で再試行 →CPU 
+    備考 NVIDIA GeForce GTX 1050 Ti が使えなくなりCPUに切り替え：GPU処理に失敗：vkQueueSubmit failed -4
+[CPUに切替] Real-ESRGAN　イラスト・高速（animevideov3）
+    装置 CPU / 3.8 秒 / 元画像との平均差 4.5
+    経過 分割128で再試行 →分割64で再試行 →CPU 
+    備考 NVIDIA GeForce GTX 1050 Ti が使えなくなりCPUに切り替え：GPU処理に失敗：vkQueueSubmit failed -4
+[CPUに切替] Real-ESRGAN　写真（x4plus）
+    装置 CPU / 16.2 秒 / 元画像との平均差 4.8
+    経過 分割128で再試行 →分割64で再試行 →CPU 
+    備考 NVIDIA GeForce GTX 1050 Ti が使えなくなりCPUに切り替え：GPU処理に失敗：vkQueueSubmit failed -4
+
+■ CPU指定（200×150 を2倍）
+[成功] waifu2x　イラスト（cunet）
+    装置 CPU / 0.7 秒 / 元画像との平均差 1.8
+[成功] waifu2x　イラスト・高速（upconv_7）
+    装置 CPU / 0.6 秒 / 元画像との平均差 2.7
+[成功] waifu2x　写真（upconv_7）
+    装置 CPU / 0.6 秒 / 元画像との平均差 2.4
+[成功] Real-CUGAN　標準（se）
+    装置 CPU / 0.7 秒 / 元画像との平均差 3.7
+[成功] Real-CUGAN　Pro
+    装置 CPU / 0.7 秒 / 元画像との平均差 3.6
+[成功] Real-CUGAN　nose
+    装置 CPU / 0.7 秒 / 元画像との平均差 4.3
+[成功] Real-ESRGAN　イラスト（x4plus-anime）
+    装置 CPU / 2.5 秒 / 元画像との平均差 5.2
+[成功] Real-ESRGAN　イラスト・高速（animevideov3）
+    装置 CPU / 0.4 秒 / 元画像との平均差 4.5
+[成功] Real-ESRGAN　写真（x4plus）
+    装置 CPU / 7.6 秒 / 元画像との平均差 4.8
+
+■ まとめ
+  GPU： 成功 0、CPUに切替 9、失敗・異常 0
+  CPU： 成功 9、失敗・異常 0

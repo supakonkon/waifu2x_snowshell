@@ -21,11 +21,19 @@
 - 透明部分のある画像は、JPEGを選んでもPNGで保存する。
 - WebPの出力は1辺16383pxまで。アニメーションWebPは読めない。
 
+## 実機確認
+
+`gpu-check.exe` をダブルクリックすると、全アルゴリズムを本体と同じ処理で動かす。GPUは2000×1500、CPUは200×150の画像を使い、GPU名、成否、所要時間、使った装置、切り替えの有無を隣の `gpu-check-result.txt` に書く。
+
+## 採用しなかったもの
+
+AnimeSharpV4は、変換して動かすところまではできたが、平坦な部分にタイルの継ぎ目が見えるため採用していない（[検討結果](docs/animesharpv4.md)）。
+
 ## ビルド
 
-[llvm-mingw](https://github.com/mstorsjo/llvm-mingw) の `bin` をPATHに入れて `./build.sh`。CMakeとNinjaも使う。libwebpとncnnはsubmoduleで、初回に自動で取得する。`./build.sh test` で `build/test.exe` も作る。`tests/run.sh` は、GPUあり・なし・途中の故障などをWineで再現して確かめる。
+[llvm-mingw](https://github.com/mstorsjo/llvm-mingw) の `bin` をPATHに入れて `./build.sh`。CMakeとNinjaも使う。libwebpとncnnはsubmoduleで、初回に自動で取得する。`./build.sh test` で `build/test.exe` も作る。`tests/run.sh` は、GPUあり・なし・途中の故障などをWineで再現して確かめる。`./package.sh <公式配布ZIPのフォルダー>` は、ZIPのSHA-256を照合して下の配置を組み立て、`dist/` にZIPを作る。
 
-`build/` の `snowshell-lite.exe` と `cpu/` を同じ場所に置き、その隣に公式配布物の中身を次のように置く。
+`build/` の `snowshell-lite.exe`、`gpu-check.exe`、`cpu/` を同じ場所に置き、その隣に公式配布物の中身を次のように置く。
 
 - `engines/waifu2x/` ← [waifu2x-ncnn-vulkan 20250915](https://github.com/nihui/waifu2x-ncnn-vulkan/releases/tag/20250915)（ZIPのSHA-256: `7425be94b94e4c8f37a1e433ac0e0100c43790e2c37418f4b65d8235adfbdc87`）
 - `engines/realcugan/` ← [realcugan-ncnn-vulkan 20220728](https://github.com/nihui/realcugan-ncnn-vulkan/releases/tag/20220728)（ZIPのSHA-256: `c6e08d46c11704b1e3a1ada9ddd591cb5005f52f132136c8633ba25def400e01`）

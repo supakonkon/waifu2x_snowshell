@@ -194,7 +194,15 @@ const std::vector<int> Tiles = {0, 128, 64};   // GPUの分割。0はエンジ�
 void RunPass(const Algorithm& a, const Pass& pass, const std::wstring& gpu, int tile, bool tta, const std::wstring& in, const std::wstring& out, Size size,
     const std::atomic<bool>& cancel, const std::function<void(const std::wstring&)>& percent) {
     const bool cpu = gpu == L"-1";
-    std::wstring arguments = L"-i \"" + in + L"\" -o \"" + out + L"\" -s " + std::to_wstring(pass.scale);
+    // 公式エンジンのCPU処理は、透明ありの画像を2枚以上に分割すると落ちる。色だけを渡し、透明度は別に拡大して戻す。
+    const bool separate = cpu && !a.esrgan() && HasAlpha(in);
+    const std::wstring source = separate ? out + L".color.png" : in;
+    Size read;   // 読んだ画像の大きさ
+    if (separate) {
+        const auto pixels = ReadPixels(in, read);
+        WritePixels(source, read, pixels, false);
+    }
+    std::wstring arguments = L"-i \"" + source + L"\" -o \"" + out + L"\" -s " + std::to_wstring(pass.scale);
     // モデルの場所は実行ファイルのフォルダーから見た位置
     const std::wstring models = cpu ? L"..\\engines\\" + std::wstring(a.engine) + L"\\" : L"";
     if (a.esrgan()) arguments += L" -m " + models + L"models -n " + a.model;
@@ -207,6 +215,14 @@ void RunPass(const Algorithm& a, const Pass& pass, const std::wstring& gpu, int 
     DeleteFileW(out.c_str());
     RunEngine(a, cpu, arguments, cancel, percent);
     if (!(ReadSize(out) == size)) throw ImageError{L"エンジンの出力サイズが不正です"};
+    if (separate) {
+        const std::wstring scaled = out + L".alpha.png";
+        SaveFinal(in, scaled, size, Format::Png, in);
+        auto pixels = ReadPixels(out, read);
+        const auto mask = ReadPixels(scaled, read);
+        for (size_t i = 3; i < pixels.size(); i += 4) pixels[i] = mask[i];
+        WritePixels(out, size, pixels, true);
+    }
     if (IsBlack(out, 2) && !IsBlack(in, 16)) throw ImageError{L"エンジンが真っ黒な画像を返しました"};
 }
 

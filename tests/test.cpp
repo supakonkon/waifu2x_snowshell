@@ -97,6 +97,8 @@ void Devices(const std::wstring& dir, const std::wstring& what, const std::wstri
     };
     auto good = [&](const Result& r, Size size) { return !r.path.empty() && ReadSize(r.path) == size && Corners(r.path) == "RGBW"; };
     Make(in, 64, 48, false);
+    const std::wstring strip = dir + L"\\alpha.png";   // どのエンジンでも横に2枚以上へ分割される、透明ありの画像
+    Make(strip, 450, 100, true);   // 高さ64px以下はReal-CUGAN自体が落ちる
     begin();
     Settings s;
     if (what == L"gpu") {
@@ -108,6 +110,8 @@ void Devices(const std::wstring& dir, const std::wstring& what, const std::wstri
             s.algorithm = i; s.noise = A[i].noises[0].level;
             const Result r = run(s, in);
             Expect(good(r, {128, 96}) && !r.cpu && r.device == name && r.note.empty() && devices == name + L"|", "auto uses the discrete gpu");
+            const Result t = run(s, strip);
+            Expect(!t.cpu && !t.path.empty() && ReadSize(t.path) == Size{900, 200} && Corners(t.path) == "R-BW", "tiled transparency on gpu");
         }
         begin(); s = {}; s.gpu = L"0";
         Expect(run(s, in).device == gpus[0].name, "explicit integrated gpu is respected");
@@ -122,6 +126,8 @@ void Devices(const std::wstring& dir, const std::wstring& what, const std::wstri
             s = {}; s.algorithm = i; s.noise = A[i].noises[0].level;
             Result r = run(s, in);
             Expect(good(r, {128, 96}) && r.cpu && r.device == L"CPU" && Has(r.note, L"使えるGPUが見つかりません") && !Has(seen, L"再試行") && Has(devices, L"使えるGPUが見つかりません"), "auto starts on cpu with a reason");
+            r = run(s, strip);
+            Expect(r.cpu && !r.path.empty() && ReadSize(r.path) == Size{900, 200} && Corners(r.path) == "R-BW", "tiled transparency on cpu");
         }
         begin(); s = {}; s.gpu = L"-1"; s.tta = true;
         const Result r = run(s, in);
@@ -163,15 +169,22 @@ void Devices(const std::wstring& dir, const std::wstring& what, const std::wstri
             Expect(good(r, {128, 96}) && r.cpu && !Has(seen, L"再試行") && !Has(seen, L"確認中"), "no more gpu attempts in the batch");
         }
     } else if (what == L"image") {   // この画像だけ確保が大きくて失敗し、見本や次の画像は通る
-        const std::wstring strip = dir + L"\\strip.png";
-        Make(strip, 24000, 64, false);
+        const std::wstring large = dir + L"\\strip.png";
+        Make(large, 24000, 64, false);
         set("maxalloc 17000000");
         s.algorithm = 1;
-        Result r = run(s, strip);
+        Result r = run(s, large);
         Expect(good(r, {48000, 128}) && r.cpu && Has(r.note, L"この画像は"), "image-specific failure goes to cpu");
         Expect(!batch.gpu.id.empty() && devices == name + L"|", "gpu is not written off");
         r = run(s, in);
         Expect(good(r, {128, 96}) && r.device == name && r.note.empty(), "next image is back on the gpu");
+    } else if (what == L"large") {   // 4倍のモデルで48メガピクセルを作ってから縮小する、いちばんメモリを使う経路
+        const std::wstring photo = dir + L"\\large.png";
+        Make(photo, 2000, 1500, false);
+        s.algorithm = 7; s.gpu = L"-1"; s.target = {false, 3.5};
+        Result r;
+        try { r = Upscale({photo, L""}, s, cancel, batch, [](const std::wstring&) {}); } catch (const ImageError& e) { Print(e.message); }
+        Expect(good(r, {7000, 5250}), "2000x1500 through a 8000x6000 intermediate");
     } else Expect(false, "unknown item");
 }
 

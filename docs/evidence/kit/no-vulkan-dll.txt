@@ -1,0 +1,32 @@
+﻿Snowshell Lite 実機確認
+終わるまでこの窓を閉じないでください。数分から数十分かかります。
+
+■ 検出したGPU
+  なし
+  自動で使う装置： CPU
+
+■ 自動（240×180 を2倍）
+  使えるGPUがないため省略
+
+■ CPU指定（200×150 を2倍）
+[成功] waifu2x　イラスト（cunet）
+    装置 CPU / 0.9 秒 / 元画像との平均差 1.8
+[成功] waifu2x　イラスト・高速（upconv_7）
+    装置 CPU / 0.6 秒 / 元画像との平均差 2.7
+[成功] waifu2x　写真（upconv_7）
+    装置 CPU / 0.6 秒 / 元画像との平均差 2.4
+[成功] Real-CUGAN　標準（se）
+    装置 CPU / 1.1 秒 / 元画像との平均差 3.7
+[成功] Real-CUGAN　Pro
+    装置 CPU / 1.5 秒 / 元画像との平均差 3.6
+[成功] Real-CUGAN　nose
+    装置 CPU / 1.3 秒 / 元画像との平均差 4.3
+[成功] Real-ESRGAN　イラスト（x4plus-anime）
+    装置 CPU / 4.9 秒 / 元画像との平均差 5.2
+[成功] Real-ESRGAN　イラスト・高速（animevideov3）
+    装置 CPU / 0.6 秒 / 元画像との平均差 4.5
+[成功] Real-ESRGAN　写真（x4plus）
+    装置 CPU / 17.4 秒 / 元画像との平均差 4.8
+
+■ まとめ
+  CPU： 成功 9、失敗・異常 0
