@@ -1,10 +1,13 @@
 // 試験用のVulkanレイヤー（Linux側で読む）。ソフトウェアVulkanをGPUに見せかけ、故障も起こす。
 // FAKEGPU_NAMES   "名前=種類;名前=種類"  デバイスの並び順に付ける。種類は 1=内蔵 2=単体 4=CPU
 // FAKEGPU_CONTROL 制御ファイル。1行の "allow N"（以後N回の投入の後、デバイス喪失）、
-//                 "maxalloc N"（Nバイトを超える確保を失敗させる）、"gone"（Vulkanを開始できない）、"ok"
+//                 "maxalloc N"（Nバイトを超える確保を失敗させる）、"gone"（Vulkanを開始できない）、
+//                 "swap"（Real-CUGANのエンジンだけGPUの並びを逆にする）、"twins"（全部を最後のGPUと同じ名前にする）、
+//                 "slow"（エンジンのGPU探索を30秒止める）、"ok"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <vulkan/vulkan.h>
 #include <vulkan/vk_layer.h>
 #define EXPORT __attribute__((visibility("default")))
@@ -28,12 +31,20 @@ static int control(const char* word, unsigned long* value) {
     return 1;
 }
 
+static int in_realcugan(void) {
+    char command[1024] = "";
+    FILE* f = fopen("/proc/self/cmdline", "r");
+    if (f) { const size_t n = fread(command, 1, sizeof command - 1, f); command[n] = 0; fclose(f); }
+    return strstr(command, "realcugan-ncnn-vulkan.exe") != NULL;
+}
+
 static void rename_device(VkPhysicalDevice d, VkPhysicalDeviceProperties* p) {
     const char* s = getenv("FAKEGPU_NAMES");
+    const int swap = control("swap", NULL) && in_realcugan(), twins = control("twins", NULL);
     for (uint32_t i = 0; s && i < deviceCount; ++i) {
         const char *equal = strchr(s, '='), *next = strchr(s, ';');
         if (!equal) return;
-        if (devices[i] == d) {
+        if (twins ? i + 1 == deviceCount : devices[swap ? deviceCount - 1 - i : i] == d) {
             snprintf(p->deviceName, sizeof p->deviceName, "%.*s", (int)(equal - s), s);
             p->deviceType = (VkPhysicalDeviceType)atoi(equal + 1);
             return;
@@ -54,6 +65,11 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties(VkPhysicalDevice d
 static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice d, VkPhysicalDeviceProperties2* p) {
     ((PFN_vkGetPhysicalDeviceProperties2)nextInstance(instance, "vkGetPhysicalDeviceProperties2"))(d, p);
     rename_device(d, &p->properties);
+}
+// ncnnは探索のときに呼び、本体は呼ばない
+static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceQueueFamilyProperties(VkPhysicalDevice d, uint32_t* count, VkQueueFamilyProperties* p) {
+    if (control("slow", NULL)) sleep(30);
+    ((PFN_vkGetPhysicalDeviceQueueFamilyProperties)nextInstance(instance, "vkGetPhysicalDeviceQueueFamilyProperties"))(d, count, p);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue q, uint32_t n, const VkSubmitInfo* s, VkFence f) {
     unsigned long allowed;
@@ -92,7 +108,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice p, const VkD
 EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL fakegpu_GetDeviceProcAddr(VkDevice d, const char* name);
 EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL fakegpu_GetInstanceProcAddr(VkInstance i, const char* name) {
 #define HOOK(f) if (!strcmp(name, "vk" #f)) return (PFN_vkVoidFunction)f
-    HOOK(CreateInstance); HOOK(CreateDevice); HOOK(EnumeratePhysicalDevices); HOOK(GetPhysicalDeviceProperties); HOOK(GetPhysicalDeviceProperties2);
+    HOOK(CreateInstance); HOOK(CreateDevice); HOOK(EnumeratePhysicalDevices); HOOK(GetPhysicalDeviceProperties); HOOK(GetPhysicalDeviceProperties2); HOOK(GetPhysicalDeviceQueueFamilyProperties);
     if (!strcmp(name, "vkGetPhysicalDeviceProperties2KHR")) return (PFN_vkVoidFunction)GetPhysicalDeviceProperties2;
     HOOK(QueueSubmit); HOOK(AllocateMemory);
     if (!strcmp(name, "vkGetInstanceProcAddr")) return (PFN_vkVoidFunction)fakegpu_GetInstanceProcAddr;

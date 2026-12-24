@@ -197,6 +197,7 @@ void Start() {
     s.format = (Format)Selected(ID_FORMAT);
     const int device = Selected(ID_GPU);   // 自動、GPU…、CPUの順
     s.gpu = device <= 0 ? L"" : device <= (int)gpus.size() ? gpus[device - 1].id : L"-1";
+    if (device > 0 && device <= (int)gpus.size()) s.gpuName = gpus[device - 1].name;
     if (!ReadTarget(s.target)) {
         MessageBoxW(window, L"倍率は1～16、長辺は1～65535の整数で指定してください。", L"Snowshell Lite", MB_ICONINFORMATION);
         return;
@@ -226,9 +227,9 @@ void Start() {
         const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         unsigned done = 0, failed = 0;
         Batch batch;
-        batch.device = [&batch](const std::wstring& name) {
+        batch.device = [](const std::wstring& name, bool warn) {
             auto* text = new std::wstring(name);
-            if (!PostMessageW(window, WM_DEVICE, !batch.reason.empty(), (LPARAM)text)) delete text;
+            if (!PostMessageW(window, WM_DEVICE, warn, (LPARAM)text)) delete text;
         };
         for (size_t i = 0; i < jobs.size() && !cancel; ++i) {
             try {

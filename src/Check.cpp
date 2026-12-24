@@ -85,6 +85,7 @@ void Measure(size_t algorithm, const std::wstring& gpu, const std::wstring& inpu
     Batch batch;
     const std::atomic<bool> cancel{false};
     std::wstring steps, last;
+    auto trace = [&] { if (!steps.empty() && gpu != L"-1") Line(L"    経過 " + steps); };
     const ULONGLONG start = GetTickCount64();
     try {
         const Result r = Upscale({input, L""}, s, cancel, batch, [&](const std::wstring& t) {
@@ -98,12 +99,13 @@ void Measure(size_t algorithm, const std::wstring& gpu, const std::wstring& inpu
         ++(!good ? tally.bad : wanted ? tally.good : tally.cpu);
         Line(std::wstring(!good ? L"[異常] " : wanted ? L"[成功] " : L"[CPUに切替] ") + a.label);
         Line(L"    装置 " + r.device + L" / " + Fixed(seconds) + L" 秒 / 元画像との平均差 " + Fixed(difference) + (good ? L"" : L"（大きすぎるため画像が壊れている疑い）"));
-        if (!steps.empty() && gpu != L"-1") Line(L"    経過 " + steps);
+        trace();
         if (!r.note.empty()) Line(L"    備考 " + WithoutPaths(r.note));
         DeleteFileW(r.path.c_str());
     } catch (const ImageError& e) {
         ++tally.bad;
         Line(std::wstring(L"[失敗] ") + a.label + L" / " + Fixed((GetTickCount64() - start) / 1000.0) + L" 秒");
+        trace();
         Line(L"    " + WithoutPaths(e.message));
     }
 }
@@ -112,6 +114,12 @@ void Measure(size_t algorithm, const std::wstring& gpu, const std::wstring& inpu
 int wmain(int argc, wchar_t** argv) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     SetConsoleTitleW(L"Snowshell Lite 実機確認");
+    // ZIPの中から直接起動すると、このexeだけが一時フォルダーに取り出されて動く
+    for (const Algorithm& a : Algorithms()) for (bool cpu : {false, true}) {
+        if (GetFileAttributesW(EnginePath(a, cpu).c_str()) != INVALID_FILE_ATTRIBUTES) continue;
+        MessageBoxW(nullptr, L"ZIPを右クリックして『すべて展開』してから実行してください。", L"Snowshell Lite 実機確認", MB_ICONERROR);
+        return 2;
+    }
     const std::wstring result = AppFolder() + L"\\gpu-check-result.txt";
     file = CreateFileW(result.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, 0, nullptr);
     if (file == INVALID_HANDLE_VALUE) {

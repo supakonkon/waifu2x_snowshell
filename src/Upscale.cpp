@@ -226,8 +226,8 @@ void RunPass(const Algorithm& a, const Pass& pass, const std::wstring& gpu, int 
     if (IsBlack(out, 2) && !IsBlack(in, 16)) throw ImageError{L"エンジンが真っ黒な画像を返しました"};
 }
 
-bool GpuListed(const Algorithm& a, const Gpu& gpu) {
-    const auto now = ListGpus(a);
+bool GpuListed(const Algorithm& a, const Gpu& gpu, const std::atomic<bool>& cancel) {
+    const auto now = ListGpus(a, cancel);
     return std::any_of(now.begin(), now.end(), [&](const Gpu& g) { return g.id == gpu.id && g.name == gpu.name; });
 }
 
@@ -243,8 +243,19 @@ bool GpuWorks(const Algorithm& a, const Pass& pass, const Gpu& gpu, const std::w
     return true;
 }
 
-void ReportDevice(const Batch& batch) {
-    if (batch.device) batch.device(!batch.gpu.id.empty() ? batch.gpu.name : batch.reason.empty() ? L"CPU" : L"CPU（" + batch.reason + L"）");
+const Gpu* FindGpu(const std::vector<Gpu>& gpus, const std::wstring& id, const std::wstring& name) {
+    const Gpu* found = nullptr;
+    for (const Gpu& g : gpus) if (g.name == name && (!found || g.id == id)) found = &g;
+    return found;
+}
+
+// 狭い画面では末尾が切れるので、大事なことから書く。switchedは途中でCPUに切り替えた理由。
+void ReportDevice(const Batch& batch, const std::wstring& switched = L"") {
+    if (!batch.device) return;
+    if (!switched.empty()) batch.device(L"CPUに切り替えました（とても遅くなります）。" + switched, true);
+    else if (!batch.gpu.id.empty()) batch.device(batch.gpu.name, false);
+    else if (batch.reason.empty()) batch.device(L"CPU", false);
+    else batch.device(L"CPU（とても遅い）。" + batch.reason, true);
 }
 
 std::wstring Number(double v) {
@@ -266,15 +277,19 @@ std::wstring EnginePath(const Algorithm& a, bool cpu) {
     return AppFolder() + (cpu ? L"\\cpu\\" : L"\\engines\\" + std::wstring(a.engine) + L"\\") + (cpu && a.esrgan() ? L"realesrgan-cpu.exe" : a.exe);
 }
 
-std::vector<Gpu> ListGpus(const Algorithm& a) {
+std::vector<Gpu> ListGpus() {
+    const std::atomic<bool> never{false};
+    return ListGpus(Algorithms()[0], never);
+}
+
+std::vector<Gpu> ListGpus(const Algorithm& a, const std::atomic<bool>& cancel) {
     std::vector<Gpu> found;
     const auto known = QueryVulkan();
     if (known.empty()) return found;   // GPUがないと、waifu2xのエンジンは一覧も出さずに落ちる
     try {
         WorkFolder empty;   // 空のフォルダーを渡すと、GPUの一覧だけ出して終わる
         std::string log;
-        const std::atomic<bool> never{false};
-        try { RunEngine(a, false, L"-i \"" + empty.path + L"\" -o \"" + empty.path + L"\"", never, [](const std::wstring&) {}, &log); }
+        try { RunEngine(a, false, L"-i \"" + empty.path + L"\" -o \"" + empty.path + L"\"", cancel, [](const std::wstring&) {}, &log); }
         catch (const ImageError&) {}   // 一覧が出ていれば終了コードは問わない
         found = ParseGpus(log);
         // 番号はエンジンのもの、種類はVulkanに聞いたものを、名前で突き合わせる
@@ -308,15 +323,15 @@ Result Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cance
     status(L"準備中");
     if (!batch.chosen) {
         if (s.gpu != L"-1") {
-            const auto gpus = ListGpus(a);
-            const auto named = std::find_if(gpus.begin(), gpus.end(), [&](const Gpu& g) { return g.id == s.gpu; });
-            const Gpu* gpu = s.gpu.empty() ? PickGpu(gpus) : named == gpus.end() ? nullptr : &*named;
+            const auto gpus = ListGpus(a, cancel);
+            const Gpu* gpu = s.gpu.empty() ? PickGpu(gpus) : FindGpu(gpus, s.gpu, s.gpuName);
             if (gpu) batch.gpu = *gpu;
             else batch.reason = s.gpu.empty() ? L"使えるGPUが見つかりません" : L"指定したGPUが見つかりません";
         }
         batch.chosen = true;
         ReportDevice(batch);
-    }
+    } else if (batch.detour) ReportDevice(batch);   // GPUに戻る
+    batch.detour = false;
     Result result;
     result.cpu = batch.gpu.id.empty();
     if (result.cpu) result.note = batch.reason;
@@ -349,15 +364,20 @@ Result Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cance
             // GPUが消えていれば再試行しない。全部失敗したら小さな見本を処理させ、GPUの故障か画像固有の失敗かを見分ける。
             const bool last = tile + 1 == Tiles.size();
             status(L"GPUを確認中");
-            const bool usable = GpuListed(a, batch.gpu) && (!last || GpuWorks(a, passes[i], batch.gpu, work.path, cancel));
-            if (usable && !last) continue;
+            const bool listed = GpuListed(a, batch.gpu, cancel);
+            if (listed && !last) continue;
+            const bool works = listed && GpuWorks(a, passes[i], batch.gpu, work.path, cancel);
+            batch.misses = works ? 0 : batch.misses + 1;
             result.cpu = true;
-            if (usable) result.note = L"この画像はGPUで処理できずCPUに切り替え：" + gpuError;
+            // 画面表示などでVRAMが一時的に足りないこともあるので、一覧にあるうちは2枚続くまで見限らない。
+            batch.detour = works || (listed && batch.misses < 2);
+            if (works) result.note = L"この画像はGPUで処理できないため、CPUで処理：" + gpuError;
+            else if (batch.detour) result.note = L"GPUが一時的に使えないため、この画像だけCPUで処理：" + gpuError;
             else {
-                result.note = batch.reason = batch.gpu.name + L" が使えなくなりCPUに切り替え：" + gpuError;
+                result.note = batch.reason = batch.gpu.name + L" が使えなくなり、残りもCPUで処理：" + gpuError;
                 batch.gpu = {};
-                ReportDevice(batch);
             }
+            ReportDevice(batch, result.note);
         }
         DeleteFileW(current.c_str());
         current = next;
@@ -365,6 +385,7 @@ Result Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cance
 
     if (cancel) throw Cancelled{};
     result.device = result.cpu ? L"CPU" : batch.gpu.name;
+    if (!result.cpu) batch.misses = 0;
     if (!result.cpu && batch.tileStep) result.note = L"GPUのメモリ不足などのため分割を" + std::to_wstring(Tiles[batch.tileStep]) + L"に縮小";
     if (result.cpu && s.tta) result.note += (result.note.empty() ? L"" : L"。") + std::wstring(L"CPUではTTAなし");
     status(L"保存中");
