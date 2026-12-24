@@ -10,7 +10,7 @@
 
 namespace {
 enum { ID_LIST = 100, ID_ALGORITHM, ID_NOISE, ID_TTA, ID_BY_SCALE, ID_SCALE, ID_BY_EDGE, ID_EDGE, ID_FORMAT, ID_START, ID_STOP, ID_CLEAR, ID_PROGRESS, ID_STATUS, ID_GPU, ID_DEVICE };
-const UINT WM_ITEM = WM_APP + 1, WM_FINISHED = WM_APP + 2, WM_THUMBNAIL = WM_APP + 3, WM_GPUS = WM_APP + 4, WM_DEVICE = WM_APP + 5;
+const UINT WM_ITEM = WM_APP + 1, WM_FINISHED = WM_APP + 2, WM_THUMBNAIL = WM_APP + 3, WM_GPUS = WM_APP + 4, WM_DEVICE = WM_APP + 5, WM_NOISES = WM_APP + 6;
 const int Edge = 150, CellW = 176, CellH = 200;   // 96dpiでの縮小画像とマスの大きさ
 
 struct Item { Job job; Size size; std::wstring output, status, detail; bool finished = false, failed = false, slow = false; unsigned id = 0; HBITMAP picture = nullptr; Size pictureSize; };
@@ -34,6 +34,9 @@ bool running = false, closing = false, probed = false;
 bool warnDevice = false;   // 装置の行を目立たせる
 std::atomic<unsigned> doneOnCpu{0};
 std::wstring ini;
+HWND algorithmTip;   // アルゴリズムの強みと弱み
+int tipShown = -1;
+int noisesFor = -1;   // ノイズ除去の選択肢がどのアルゴリズムのものか
 
 HWND Get(int id) { return GetDlgItem(window, id); }
 int Px(int v) { return MulDiv(v, dpi, 96); }
@@ -100,7 +103,7 @@ void RefreshControls() {
 }
 
 void FillNoise(int level) {
-    const Algorithm& a = Algorithms()[Selected(ID_ALGORITHM)];
+    const Algorithm& a = Algorithms()[noisesFor = Selected(ID_ALGORITHM)];
     HWND h = Get(ID_NOISE);
     SendMessageW(h, CB_RESETCONTENT, 0, 0);
     int choice = a.defaultNoise;
@@ -109,6 +112,69 @@ void FillNoise(int level) {
         if (a.noises[i].level == level) choice = (int)i;
     }
     SendMessageW(h, CB_SETCURSEL, choice, 0);
+}
+
+void HideTip() {
+    if (tipShown < 0) return;
+    TTTOOLINFOW tool = {};
+    tool.cbSize = sizeof(tool);
+    tool.hwnd = window;
+    SendMessageW(algorithmTip, TTM_TRACKACTIVATE, FALSE, (LPARAM)&tool);
+    tipShown = -1;
+}
+
+// アルゴリズムの強みと弱みを、開いた一覧に重ならないようコンボボックスの右（入らなければ左）に出す
+void ShowTip(int algorithm) {
+    if (algorithm == tipShown || algorithm < 0 || algorithm >= (int)Algorithms().size()) return;
+    const Algorithm& a = Algorithms()[algorithm];
+    std::wstring text = std::wstring(a.label) + L"\n強み：" + a.pros + L"\n弱み：" + a.cons;
+    TTTOOLINFOW tool = {};
+    tool.cbSize = sizeof(tool);
+    tool.hwnd = window;
+    tool.lpszText = &text[0];
+    SendMessageW(algorithmTip, TTM_UPDATETIPTEXTW, 0, (LPARAM)&tool);
+    const LRESULT size = SendMessageW(algorithmTip, TTM_GETBUBBLESIZE, 0, (LPARAM)&tool);
+    RECT box;
+    GetWindowRect(Get(ID_ALGORITHM), &box);
+    MONITORINFO screen = {};
+    screen.cbSize = sizeof(screen);
+    GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &screen);
+    int x = box.right + Px(6), y = box.top;
+    if (x + LOWORD(size) > screen.rcWork.right) x = std::max((int)screen.rcWork.left, (int)box.left - Px(6) - LOWORD(size));
+    y = std::max((int)screen.rcWork.top, std::min(y, (int)screen.rcWork.bottom - HIWORD(size)));
+    SendMessageW(algorithmTip, TTM_TRACKPOSITION, 0, MAKELPARAM(x, y));
+    SendMessageW(algorithmTip, TTM_TRACKACTIVATE, TRUE, (LPARAM)&tool);
+    tipShown = algorithm;
+}
+
+// 閉じたコンボボックス（which=0）と、開いた一覧（which=1）の上のマウスを見る
+LRESULT CALLBACK WatchMouse(HWND h, UINT message, WPARAM wp, LPARAM lp, UINT_PTR which, DWORD_PTR) {
+    if (message == WM_MOUSEMOVE && which) {
+        const DWORD item = (DWORD)SendMessageW(h, LB_ITEMFROMPOINT, 0, lp);
+        if (!HIWORD(item)) ShowTip(LOWORD(item));
+    } else if (message == WM_MOUSEMOVE && !SendMessageW(h, CB_GETDROPPEDSTATE, 0, 0)) {
+        ShowTip(Selected(ID_ALGORITHM));
+        TRACKMOUSEEVENT leave = {sizeof(leave), TME_LEAVE, h, 0};
+        TrackMouseEvent(&leave);
+    } else if (message == WM_MOUSELEAVE && !which && !SendMessageW(h, CB_GETDROPPEDSTATE, 0, 0)) HideTip();
+    return DefSubclassProc(h, message, wp, lp);
+}
+
+void CreateTip() {
+    algorithmTip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP, 0, 0, 0, 0, window, nullptr, GetModuleHandleW(nullptr), nullptr);
+    TTTOOLINFOW tool = {};
+    tool.cbSize = sizeof(tool);
+    tool.uFlags = TTF_TRACK | TTF_ABSOLUTE;
+    tool.hwnd = window;
+    wchar_t empty[] = L"";
+    tool.lpszText = empty;
+    SendMessageW(algorithmTip, TTM_ADDTOOLW, 0, (LPARAM)&tool);
+    SendMessageW(algorithmTip, TTM_SETMAXTIPWIDTH, 0, Px(300));
+    SendMessageW(algorithmTip, WM_SETFONT, (WPARAM)font, FALSE);
+    COMBOBOXINFO combo = {};
+    combo.cbSize = sizeof(combo);
+    SetWindowSubclass(Get(ID_ALGORITHM), WatchMouse, 0, 0);
+    if (GetComboBoxInfo(Get(ID_ALGORITHM), &combo)) SetWindowSubclass(combo.hwndList, WatchMouse, 1, 0);
 }
 
 int NoiseLevel() { return Algorithms()[Selected(ID_ALGORITHM)].noises[Selected(ID_NOISE)].level; }
@@ -395,6 +461,7 @@ void Create() {
     Add(PROGRESS_CLASSW, L"", 0, ID_PROGRESS);
     Add(L"STATIC", L"画像かフォルダーをドロップしてください", SS_CENTERIMAGE | SS_ENDELLIPSIS, ID_STATUS);
     Add(L"STATIC", L"", SS_CENTERIMAGE | SS_ENDELLIPSIS | SS_NOPREFIX, ID_DEVICE);
+    CreateTip();
     Load();
     PreviewDevice();
     RefreshControls();
@@ -435,8 +502,15 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         Create();
         return 0;
     case WM_SIZE:
+        HideTip();
         Layout();
         return 0;
+    case WM_MOVE:
+        HideTip();
+        return 0;
+    case WM_ACTIVATE:
+        if (LOWORD(wp) == WA_INACTIVE) HideTip();
+        break;
     case WM_GETMINMAXINFO:
         ((MINMAXINFO*)lp)->ptMinTrackSize = {Px(740), Px(502)};
         return 0;
@@ -461,6 +535,10 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         switch (LOWORD(wp)) {
         case ID_ALGORITHM:
             if (HIWORD(wp) == CBN_SELCHANGE) FillNoise(-99);
+            if (HIWORD(wp) == CBN_SELCHANGE || HIWORD(wp) == CBN_DROPDOWN) ShowTip(Selected(ID_ALGORITHM));   // キーボードで選ぶときも出す
+            if (HIWORD(wp) == CBN_CLOSEUP || HIWORD(wp) == CBN_KILLFOCUS) HideTip();
+            // Escなどで一覧を閉じると、選択が変わってもCBN_SELCHANGEが来ないことがある
+            if (HIWORD(wp) == CBN_CLOSEUP) PostMessageW(h, WM_NOISES, 0, 0);
             break;
         case ID_GPU:
             if (HIWORD(wp) == CBN_SELCHANGE) {
@@ -552,6 +630,9 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         ShowDevice(L"処理装置：" + *text, wp != 0);
         return 0;
     }
+    case WM_NOISES:
+        if (Selected(ID_ALGORITHM) != noisesFor) FillNoise(-99);
+        return 0;
     case WM_FINISHED:
         worker.join();
         running = false;
