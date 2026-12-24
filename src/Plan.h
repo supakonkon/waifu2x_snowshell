@@ -47,6 +47,8 @@ inline const std::vector<Algorithm>& Algorithms() {
         {L"Real-ESRGAN　イラスト（x4plus-anime）", L"esrgan-anime", L"realesrgan", L"realesrgan-ncnn-vulkan.exe", L"realesrgan-x4plus-anime", {{0, L"調整なし"}}, 0},
         {L"Real-ESRGAN　イラスト・高速（animevideov3）", L"esrgan-fast", L"realesrgan", L"realesrgan-ncnn-vulkan.exe", L"realesr-animevideov3", {{0, L"調整なし"}}, 0},
         {L"Real-ESRGAN　写真（x4plus）", L"esrgan-photo", L"realesrgan", L"realesrgan-ncnn-vulkan.exe", L"realesrgan-x4plus", {{0, L"調整なし"}}, 0},
+        // 設定は添字で保存しているので、追加は末尾に。モデルはtools/animesharpv4.pyで変換したもの
+        {L"AnimeSharpV4　イラスト（薄い継ぎ目あり）", L"animesharpv4", L"realcugan", L"realcugan-ncnn-vulkan.exe", L"models-nose-animesharpv4", {{0, L"なし"}}, 0},
     };
     return list;
 }
