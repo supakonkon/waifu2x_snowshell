@@ -4,28 +4,55 @@ ok   no usable gpu
 ok   auto starts on cpu with a reason
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
-ok   auto starts on cpu with a reason
+ok   tiled transparency on cpu
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
 ok   auto starts on cpu with a reason
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
-ok   auto starts on cpu with a reason
+ok   tiled transparency on cpu
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
 ok   auto starts on cpu with a reason
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
-ok   auto starts on cpu with a reason
+ok   tiled transparency on cpu
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
 ok   auto starts on cpu with a reason
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
-ok   auto starts on cpu with a reason
+ok   tiled transparency on cpu
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
 ok   auto starts on cpu with a reason
+     device=CPU note=使えるGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+ok   tiled transparency on cpu
+     device=CPU note=使えるGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+ok   auto starts on cpu with a reason
+     device=CPU note=使えるGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+ok   tiled transparency on cpu
+     device=CPU note=使えるGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+ok   auto starts on cpu with a reason
+     device=CPU note=使えるGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+ok   tiled transparency on cpu
+     device=CPU note=使えるGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+ok   auto starts on cpu with a reason
+     device=CPU note=使えるGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+ok   tiled transparency on cpu
+     device=CPU note=使えるGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+ok   auto starts on cpu with a reason
+     device=CPU note=使えるGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+ok   tiled transparency on cpu
      device=CPU note=CPUではTTAなし
      status 準備中|CPU 拡大中 |保存中|
 ok   explicit cpu, tta reported as ignored

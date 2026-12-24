@@ -6,28 +6,55 @@ ok   integrated and discrete gpu recognised
 ok   auto uses the discrete gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
-ok   auto uses the discrete gpu
+ok   tiled transparency on gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
 ok   auto uses the discrete gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
-ok   auto uses the discrete gpu
+ok   tiled transparency on gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
 ok   auto uses the discrete gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
-ok   auto uses the discrete gpu
+ok   tiled transparency on gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
 ok   auto uses the discrete gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
-ok   auto uses the discrete gpu
+ok   tiled transparency on gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
 ok   auto uses the discrete gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+ok   tiled transparency on gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+ok   auto uses the discrete gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+ok   tiled transparency on gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+ok   auto uses the discrete gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+ok   tiled transparency on gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+ok   auto uses the discrete gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+ok   tiled transparency on gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+ok   auto uses the discrete gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+ok   tiled transparency on gpu
      device=Intel UHD Graphics 630 note=
      status 準備中|拡大中 |保存中|
 ok   explicit integrated gpu is respected
