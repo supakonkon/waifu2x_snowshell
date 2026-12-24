@@ -3,62 +3,115 @@
 ok   integrated and discrete gpu recognised
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
 ok   auto uses the discrete gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
 ok   tiled transparency on gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
 ok   auto uses the discrete gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
 ok   tiled transparency on gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
 ok   auto uses the discrete gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
 ok   tiled transparency on gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
 ok   auto uses the discrete gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
 ok   tiled transparency on gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
 ok   auto uses the discrete gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
 ok   tiled transparency on gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
 ok   auto uses the discrete gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
 ok   tiled transparency on gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
 ok   auto uses the discrete gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
 ok   tiled transparency on gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
 ok   auto uses the discrete gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
 ok   tiled transparency on gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
 ok   auto uses the discrete gpu
      device=NVIDIA GeForce GTX 1050 Ti note=
      status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
 ok   tiled transparency on gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
+ok   auto uses the discrete gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
+ok   tiled transparency on gpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
+ok   animesharpv4: odd size, tiled, transparent
+     device=CPU note=
+     status 準備中|CPU 拡大中 |保存中|
+     shown CPU|
+ok   animesharpv4: odd size, tiled, transparent
      device=Intel UHD Graphics 630 note=
      status 準備中|拡大中 |保存中|
+     shown Intel UHD Graphics 630|
 ok   explicit integrated gpu is respected
      device=CPU note=指定したGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。指定したGPUが見つかりません|
 ok   missing explicit gpu falls to cpu with a reason
+     device=Intel UHD Graphics 630 note=
+     status 準備中|拡大中 |保存中|
+     shown Intel UHD Graphics 630|
+ok   explicit gpu is found by name when the engine orders gpus differently
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
+ok   explicit gpu is found by name when the engine orders gpus differently
+ok   two gpus with one name
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
+ok   the number decides between gpus of the same name
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
+ok   the number decides between gpus of the same name
 0 failure(s)

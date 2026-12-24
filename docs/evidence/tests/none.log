@@ -1,61 +1,89 @@
 ok   no usable gpu
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
 ok   auto starts on cpu with a reason
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
 ok   tiled transparency on cpu
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
 ok   auto starts on cpu with a reason
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
 ok   tiled transparency on cpu
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
 ok   auto starts on cpu with a reason
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
 ok   tiled transparency on cpu
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
 ok   auto starts on cpu with a reason
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
 ok   tiled transparency on cpu
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
 ok   auto starts on cpu with a reason
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
 ok   tiled transparency on cpu
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
 ok   auto starts on cpu with a reason
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
 ok   tiled transparency on cpu
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
 ok   auto starts on cpu with a reason
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
 ok   tiled transparency on cpu
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
 ok   auto starts on cpu with a reason
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
 ok   tiled transparency on cpu
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
 ok   auto starts on cpu with a reason
      device=CPU note=使えるGPUが見つかりません
      status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
+ok   tiled transparency on cpu
+     device=CPU note=使えるGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
+ok   auto starts on cpu with a reason
+     device=CPU note=使えるGPUが見つかりません
+     status 準備中|CPU 拡大中 |保存中|
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
 ok   tiled transparency on cpu
      device=CPU note=CPUではTTAなし
      status 準備中|CPU 拡大中 |保存中|
+     shown CPU|
 ok   explicit cpu, tta reported as ignored
      status 準備中|CPU 拡大中 |
+     shown !CPU（とても遅い）。使えるGPUが見つかりません|
 ok   cancel kills a running cpu engine
 0 failure(s)

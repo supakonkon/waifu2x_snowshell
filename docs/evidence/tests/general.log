@@ -35,6 +35,8 @@ ok   real engine x2
 ok   real engine x2
      algorithm 8
 ok   real engine x2
+     algorithm 9
+ok   real engine x2
 ok   never overwrites
 ok   waifu2x long edge via 2 passes and downscale
 ok   cugan noise 2 x3 via 2 passes, nested output
@@ -56,6 +58,8 @@ ok   webp size limit reported before work
      gpu 0: NVIDIA GeForce GTX 1050 Ti
 ok   explicit gpu
 ok   gpu listed
+ok   every algorithm on cpu
+ok   every algorithm on cpu with transparency
 ok   every algorithm on cpu
 ok   every algorithm on cpu with transparency
 ok   every algorithm on cpu
