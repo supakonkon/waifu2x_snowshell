@@ -72,6 +72,7 @@ bool Same(std::wstring a, std::wstring b) {
 }
 
 void Print(const std::wstring& s) { char b[4096]; WideCharToMultiByte(CP_UTF8, 0, s.c_str(), -1, b, sizeof b, nullptr, nullptr); printf("     %s\n", b); fflush(stdout); }
+bool Ends(const std::wstring& s, const std::wstring& tail) { return s.size() > tail.size() && s.substr(s.size() - tail.size()) == tail; }
 bool Has(const std::wstring& s, const wchar_t* part) { return s.find(part) != std::wstring::npos; }
 
 // 装置の切り替え。1050 Tiの名前と故障は、tests/fakegpu.cがソフトウェアVulkanに見せかけたもの。
@@ -238,12 +239,76 @@ void Devices(const std::wstring& dir, const std::wstring& what, const std::wstri
     } else Expect(false, "unknown item");
 }
 
+// AVIFと、AVIFとWebPの小さい方
+void Avif(const std::wstring& dir) {
+    const std::wstring jp = dir + L"\\日本語 100% & ^テスト.v1.png", alpha = dir + L"\\alpha.png";
+    Make(jp, 64, 48, false);
+    Make(alpha, 64, 48, true);
+    std::atomic<bool> cancel{false};
+    std::wstring saved, r;
+    std::function<void(const std::wstring&)> step;
+    auto run = [&](const std::wstring& in, const Settings& s, const std::wstring& folder = L"") {
+        Batch batch;
+        try {
+            const Result result = Upscale({in, folder}, s, cancel, batch, [&](const std::wstring& t) { if (step) step(t); });
+            saved = result.saved;
+            return result.path;
+        } catch (const ImageError& e) { Print(L"error: " + (saved = e.message)); return std::wstring(L"!"); }
+        catch (const Cancelled&) { return std::wstring(L"cancelled"); }
+    };
+    Settings s; s.target = {false, 2}; s.noise = 0;
+    for (const auto& in : {jp, alpha}) {
+        s.format = Format::Avif; r = run(in, s);
+        Expect(Ends(r, L".avif") && saved.empty(), "avif output");
+        s.format = Format::Smaller; r = run(in, s); Print(saved);
+        Expect(saved.find(Ends(r, L".avif") ? L"AVIF " : L"WebP ") == 0 && Has(saved, Ends(r, L".avif") ? L"（WebPは" : L"（AVIFは"), "smaller: extension and description agree");
+        const std::wstring flat = in + L".flat.webp";
+        const Saved k = SaveFinal(in, flat, {64, 48}, Format::Smaller, in); Print(k.note);
+        Expect(k.format == Format::Webp && k.note.find(L"WebP ") == 0 && Has(k.note, L"（AVIFは") && Same(in, flat), "smaller: lossless webp wins on flat colours, and says so");
+    }
+    {
+        const std::wstring noisy = dir + L"\\noisy.png", wide = dir + L"\\wide.png", out = dir + L"\\saved.tmp";
+        std::vector<BYTE> px(2400 * 1800 * 4, 255);
+        unsigned n = 1;
+        for (size_t i = 0; i < px.size(); ++i) if (i % 4 != 3) n = n * 1103515245 + 12345, px[i] = (BYTE)(100 + (n >> 16) % 24);
+        WritePixels(noisy, {2400, 1800}, px, false);
+        Saved k = SaveFinal(noisy, out, {2400, 1800}, Format::Smaller, noisy); Print(k.note);
+        Expect(k.format == Format::Avif && k.note.find(L"AVIF ") == 0 && Has(k.note, L"（WebPは"), "smaller: avif wins on noise, and says so");
+        Make(wide, 16384, 64, false);
+        k = SaveFinal(wide, out, {16384, 64}, Format::Smaller, wide); Print(k.note);
+        Expect(k.format == Format::Avif && Has(k.note, L"WebPは作れません：1辺16383pxまで"), "smaller: keeps the avif when webp is impossible");
+        DeleteFileW(out.c_str());
+        for (Format f : {Format::Avif, Format::Webp, Format::Smaller}) {
+            std::atomic<bool> stop{false};
+            HANDLE t = CreateThread(nullptr, 0, [](void* c) -> DWORD { Sleep(700); *(std::atomic<bool>*)c = true; return 0; }, &stop, 0, nullptr);
+            const ULONGLONG start = GetTickCount64();
+            SaveFinal(noisy, out, {2400, 1800}, f, noisy, &stop);
+            Print(std::to_wstring(GetTickCount64() - start) + L" ms");
+            Expect(stop && !Exists(out) && GetTickCount64() - start < 2500, "cancel while encoding returns early and writes nothing");
+            WaitForSingleObject(t, INFINITE); CloseHandle(t);
+        }
+        SaveFinal(jp, out, {64, 48}, Format::Avif, jp);   // 捨てたエンコードが残っていても、次は順番を待って終わる
+        Expect(Exists(out), "next avif works after a discarded one");
+        DeleteFileW(out.c_str());
+        step = [&](const std::wstring& t) { if (t == L"保存中") CloseHandle(CreateThread(nullptr, 0, [](void* c) -> DWORD { Sleep(150); *(std::atomic<bool>*)c = true; return 0; }, &cancel, 0, nullptr)); };
+        s = {}; s.noise = 0; s.format = Format::Smaller; s.target = {false, 1};
+        const std::wstring small = dir + L"\\small.png";
+        WritePixels(small, {900, 700}, std::vector<BYTE>(px.begin(), px.begin() + 900 * 700 * 4), false);
+        Expect(run(small, s, dir + L"\\stopped") == L"cancelled", "cancel while saving");
+        step = nullptr; cancel = false;
+        Expect(RemoveDirectoryW((dir + L"\\stopped").c_str()), "cancelled save leaves nothing behind");
+        s.target = {false, 2.01};
+        Expect(run(wide, s) == L"!" && Has(saved, L"AVIFは1辺32768px"), "avif size limit reported before work");
+    }
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc < 2) return 2;
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const std::wstring dir = argv[1];
     if (argc > 2) {
-        Devices(dir, argv[2], argc > 3 ? argv[3] : L"");
+        if (std::wstring(argv[2]) == L"avif") Avif(dir);
+        else Devices(dir, argv[2], argc > 3 ? argv[3] : L"");
         printf("%d failure(s)\n", failures);
         return failures != 0;
     }

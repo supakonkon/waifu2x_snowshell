@@ -5,8 +5,12 @@
 #include <webp/demux.h>
 #include <webp/encode.h>
 #include <webp/mux.h>
+#include <avif/avif.h>
 #include <cstring>
+#include <future>
 #include <memory>
+#include <mutex>
+#include <thread>
 
 using Microsoft::WRL::ComPtr;
 
@@ -129,13 +133,23 @@ struct WebpFile {
     }
 };
 
+void WriteAll(const std::wstring& path, const BYTE* data, size_t size) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    DWORD written = 0;
+    const bool ok = file != INVALID_HANDLE_VALUE && WriteFile(file, data, (DWORD)size, &written, nullptr) && written == size;
+    const DWORD error = GetLastError();
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    if (!ok) throw ImageError{L"保存先に書き込めません：" + WindowsError(error)};
+}
+
 ComPtr<IWICBitmapSource> Convert(IWICBitmapSource* source, REFWICPixelFormatGUID format) {
     ComPtr<IWICBitmapSource> result;
     Check(WICConvertBitmapSource(format, source, &result), L"画像形式を変換できません");
     return result;
 }
 
-void WriteWebp(IWICBitmapSource* source, const std::wstring& path, const std::vector<BYTE>& icc) {
+// 中止されたら空を返す。
+std::vector<BYTE> EncodeWebp(IWICBitmapSource* source, const std::vector<BYTE>& icc, const std::atomic<bool>* cancel) {
     UINT w = 0, h = 0;
     WICPixelFormatGUID format;
     Check(source->GetSize(&w, &h), L"保存できません");
@@ -161,7 +175,11 @@ void WriteWebp(IWICBitmapSource* source, const std::wstring& path, const std::ve
     }
     picture.writer = WebPMemoryWrite;
     picture.custom_ptr = &writer;
-    if (!WebPEncode(&config, &picture)) throw ImageError{L"WebPを保存できません（" + std::to_wstring(picture.error_code) + L"）"};
+    picture.user_data = const_cast<std::atomic<bool>*>(cancel);
+    if (cancel) picture.progress_hook = [](int, const WebPPicture* p) { return (int)!*(const std::atomic<bool>*)p->user_data; };
+    const bool encoded = WebPEncode(&config, &picture);
+    if (cancel && *cancel) return {};
+    if (!encoded) throw ImageError{L"WebPを保存できません（" + std::to_wstring(picture.error_code) + L"）"};
 
     WebPData output = {writer.mem, writer.size};
     WebPData assembled = {nullptr, 0};
@@ -172,17 +190,100 @@ void WriteWebp(IWICBitmapSource* source, const std::wstring& path, const std::ve
             throw ImageError{L"WebPに色プロファイルを付けられません"};
         output = assembled;
     }
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
-    DWORD written = 0;
-    const bool ok = file != INVALID_HANDLE_VALUE && WriteFile(file, output.bytes, (DWORD)output.size, &written, nullptr) && written == output.size;
-    const DWORD error = GetLastError();
-    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
-    WebPDataClear(&assembled);
-    if (!ok) throw ImageError{L"保存先に書き込めません：" + WindowsError(error)};
+    std::unique_ptr<WebPData, void (*)(WebPData*)> freeAssembled(&assembled, WebPDataClear);
+    return {output.bytes, output.bytes + output.size};
 }
 
-void Save(IWICImagingFactory* f, IWICBitmapSource* source, const std::wstring& path, Format kind, const std::vector<BYTE>& icc) {
-    if (kind == Format::Webp) { WriteWebp(source, path, icc); return; }
+void AvifCheck(avifResult r) {
+    if (r == AVIF_RESULT_OUT_OF_MEMORY) throw ImageError{L"メモリが足りません"};
+    if (r != AVIF_RESULT_OK) throw ImageError{L"AVIFを保存できません（" + std::to_wstring((int)r) + L"）"};
+}
+
+// 色を間引かない4:4:4・10bitの非可逆。画質値の根拠は docs/avif.md。中止されたら空を返す。
+std::vector<BYTE> EncodeAvif(IWICBitmapSource* source, const std::vector<BYTE>& icc, const std::atomic<bool>* cancel) {
+    UINT w = 0, h = 0;
+    WICPixelFormatGUID format;
+    Check(source->GetSize(&w, &h), L"保存できません");
+    Check(source->GetPixelFormat(&format), L"保存できません");
+    const bool alpha = IsEqualGUID(format, GUID_WICPixelFormat32bppBGRA);
+    std::shared_ptr<avifImage> image(avifImageCreate(w, h, 10, AVIF_PIXEL_FORMAT_YUV444), [](avifImage* i) { if (i) avifImageDestroy(i); });
+    if (!image) throw ImageError{L"メモリが足りません"};
+    image->yuvRange = AVIF_RANGE_FULL;
+    image->matrixCoefficients = AVIF_MATRIX_COEFFICIENTS_BT601;
+    if (icc.empty()) {   // 色プロファイルがあれば、色はそちらに従わせる
+        image->colorPrimaries = AVIF_COLOR_PRIMARIES_SRGB;
+        image->transferCharacteristics = AVIF_TRANSFER_CHARACTERISTICS_SRGB;
+    } else AvifCheck(avifImageSetProfileICC(image.get(), icc.data(), icc.size()));
+    {
+        avifRGBImage rgb;
+        avifRGBImageSetDefaults(&rgb, image.get());
+        rgb.depth = 8;
+        rgb.format = alpha ? AVIF_RGB_FORMAT_BGRA : AVIF_RGB_FORMAT_BGR;
+        rgb.rowBytes = (w * (alpha ? 4 : 3) + 3) & ~3u;
+        std::vector<BYTE> pixels((size_t)rgb.rowBytes * h);
+        Check(source->CopyPixels(nullptr, rgb.rowBytes, (UINT)pixels.size(), pixels.data()), L"画像を書き出せません");
+        rgb.pixels = pixels.data();
+        AvifCheck(avifImageRGBToYUV(image.get(), &rgb));
+    }
+    // libaomには途中で止める手段がない。別スレッドで動かし、中止のときは結果を捨てる約束にして先に戻る。
+    const auto abandoned = std::make_shared<std::atomic<bool>>(false);
+    std::packaged_task<std::vector<BYTE>()> encode([image, abandoned]() -> std::vector<BYTE> {
+        static std::mutex& one = *new std::mutex;   // 捨てた処理がまだ動いていたら、メモリを二重に使わないよう終わるのを待つ
+        std::lock_guard<std::mutex> hold(one);
+        if (*abandoned) return {};
+        std::unique_ptr<avifEncoder, void (*)(avifEncoder*)> encoder(avifEncoderCreate(), avifEncoderDestroy);
+        avifRWData data = AVIF_DATA_EMPTY;
+        std::unique_ptr<avifRWData, void (*)(avifRWData*)> freeData(&data, avifRWDataFree);
+        if (!encoder) throw ImageError{L"メモリが足りません"};
+        encoder->quality = 98;
+        encoder->qualityAlpha = AVIF_QUALITY_LOSSLESS;
+        encoder->speed = 6;
+        encoder->autoTiling = AVIF_TRUE;
+        encoder->maxThreads = (int)std::max(1u, std::thread::hardware_concurrency());
+        AvifCheck(avifEncoderWrite(encoder.get(), image.get(), &data));
+        return {data.data, data.data + data.size};
+    });
+    image.reset();
+    auto result = encode.get_future();
+    std::thread(std::move(encode)).detach();
+    while (result.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready)
+        if (cancel && *cancel) { *abandoned = true; return {}; }
+    return result.get();
+}
+
+std::wstring FileSize(size_t bytes) {
+    wchar_t s[32];
+    swprintf(s, 32, bytes < 1000000 ? L"%.0fKB" : L"%.1fMB", bytes < 1000000 ? std::max(1.0, bytes / 1e3) : bytes / 1e6);
+    return s;
+}
+
+// AVIFと可逆WebPを両方メモリ上に作り、小さい方だけをファイルに書く。片方しか作れなければそれを残す。
+Saved SaveSmaller(IWICBitmapSource* source, const std::wstring& path, const std::vector<BYTE>& icc, const std::atomic<bool>* cancel) {
+    struct Try { Format format; const wchar_t* name; std::vector<BYTE> data; std::wstring error; } tries[] = {{Format::Avif, L"AVIF", {}, L""}, {Format::Webp, L"WebP", {}, L""}};
+    Size size;
+    Check(source->GetSize(&size.w, &size.h), L"保存できません");
+    for (Try& t : tries) {
+        try {
+            if (t.format == Format::Webp && std::max(size.w, size.h) > WebpMaxEdge) throw ImageError{L"1辺16383pxまで"};
+            t.data = t.format == Format::Webp ? EncodeWebp(source, icc, cancel) : EncodeAvif(source, icc, cancel);
+        } catch (const ImageError& e) { t.error = e.message; }
+        catch (const std::exception&) { t.error = L"メモリ不足などの内部エラー"; }
+        if (cancel && *cancel) return {t.format, L""};
+    }
+    const bool webp = tries[0].data.empty() || (!tries[1].data.empty() && tries[1].data.size() < tries[0].data.size());
+    const Try &best = tries[webp], &other = tries[!webp];
+    if (best.data.empty()) throw ImageError{L"AVIF（" + tries[0].error + L"）、WebP（" + tries[1].error + L"）とも保存できません"};
+    WriteAll(path, best.data.data(), best.data.size());
+    return {best.format, best.name + (L" " + FileSize(best.data.size())) + L"（" + other.name +
+        (other.data.empty() ? L"は作れません：" + other.error : L"は" + FileSize(other.data.size())) + L"）"};
+}
+
+void Save(IWICImagingFactory* f, IWICBitmapSource* source, const std::wstring& path, Format kind, const std::vector<BYTE>& icc, const std::atomic<bool>* cancel = nullptr) {
+    if (kind == Format::Webp || kind == Format::Avif) {
+        const auto data = (kind == Format::Webp ? EncodeWebp : EncodeAvif)(source, icc, cancel);
+        if (!data.empty()) WriteAll(path, data.data(), data.size());
+        return;
+    }
     const bool jpeg = kind == Format::Jpeg;
     ComPtr<IWICStream> stream;
     ComPtr<IWICBitmapEncoder> encoder;
@@ -357,14 +458,17 @@ void WritePixels(const std::wstring& png, Size size, const std::vector<BYTE>& pi
     Save(f.Get(), Convert(bitmap.Get(), alpha ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat24bppBGR).Get(), png, Format::Png, {});
 }
 
-void SaveFinal(const std::wstring& in, const std::wstring& out, Size size, Format format, const std::wstring& original) {
+Saved SaveFinal(const std::wstring& in, const std::wstring& out, Size size, Format format, const std::wstring& original, const std::atomic<bool>* cancel) {
     auto f = Factory();
     const Loaded image = Load(f.Get(), in);
     Size now;
     Check(image.source->GetSize(&now.w, &now.h), L"拡大結果を読めません");
     auto source = now == size ? image.source : Resize(f.Get(), image.source, image.alpha, size);
     source = Convert(source.Get(), image.alpha && format != Format::Jpeg ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat24bppBGR);
-    Save(f.Get(), source.Get(), out, format, IsWebp(original) ? WebpFile(original).icc : Profile(f.Get(), Open(f.Get(), original).Get()));
+    const auto icc = IsWebp(original) ? WebpFile(original).icc : Profile(f.Get(), Open(f.Get(), original).Get());
+    if (format == Format::Smaller) return SaveSmaller(source.Get(), out, icc, cancel);
+    Save(f.Get(), source.Get(), out, format, icc, cancel);
+    return {format, L""};
 }
 
 std::vector<BYTE> Thumbnail(const std::wstring& path, unsigned edge, Size& size) {

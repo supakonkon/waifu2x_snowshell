@@ -318,6 +318,7 @@ Result Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cance
     }
 
     if (s.format == Format::Webp && std::max(out.w, out.h) > WebpMaxEdge) throw ImageError{L"WebPは1辺16383pxまでです。PNGを選んでください"};
+    if ((s.format == Format::Avif || s.format == Format::Smaller) && (std::max(out.w, out.h) > AvifMaxEdge || (unsigned long long)out.w * out.h > AvifMaxPixels)) throw ImageError{L"AVIFは1辺32768px、約2億6800万画素までです。PNGを選んでください"};
 
     WorkFolder work;
     status(L"準備中");
@@ -396,10 +397,11 @@ Result Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cance
     MakeFolders(folder);
     const Format format = s.format == Format::Jpeg && alpha ? Format::Png : s.format;   // JPEGは透明を持てない
     TemporaryFile temporary{folder + L"\\~snowshell-" + work.path.substr(work.path.find_last_of(L'\\') + 16) + L".tmp"};
-    SaveFinal(current, temporary.path, out, format, job.input);
+    const Saved saved = SaveFinal(current, temporary.path, out, format, job.input, &cancel);
     if (cancel) throw Cancelled{};
+    result.saved = saved.note;
     const std::wstring label = s.target.longEdge ? Number(s.target.value) + L"px" : L"x" + Number(s.target.value);
-    result.path = Publish(temporary.path, folder + L"\\" + name + L"_" + a.tag + L"_" + label, format == Format::Jpeg ? L".jpg" : format == Format::Webp ? L".webp" : L".png");
+    result.path = Publish(temporary.path, folder + L"\\" + name + L"_" + a.tag + L"_" + label, saved.format == Format::Jpeg ? L".jpg" : saved.format == Format::Webp ? L".webp" : saved.format == Format::Avif ? L".avif" : L".png");
     temporary.path.clear();
     return result;
 }

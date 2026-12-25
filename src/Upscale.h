@@ -35,6 +35,7 @@ struct Result {
     std::wstring path;
     std::wstring device;   // 実際に使った装置。GPU名か「CPU」
     std::wstring note;     // 分割の縮小やCPUへの切り替えとその理由。なければ空
+    std::wstring saved;    // 小さい方を選んだときの、選んだ形式と両方のサイズ。ほかの形式なら空
     bool cpu = false;
 };
 

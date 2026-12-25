@@ -3,7 +3,7 @@
 # 実行フォルダーにはtest.exe、engines、cpuを置く。Vulkanはlavapipe、GPUの名前と故障はtests/fakegpu.cで作る。
 set -u
 here=$(cd "$(dirname "$0")" && pwd); app=$(realpath "$1"); work=$(realpath "$2"); nodll=$(realpath "$3"); shift 3
-[ $# -gt 0 ] || set -- general gpu software none nodll oom lost broken flaky cancel image large kit
+[ $# -gt 0 ] || set -- general avif gpu software none nodll oom lost broken flaky cancel image large kit
 cc -shared -fPIC -O1 -o "$work/libfakegpu.so" "$here/fakegpu.c" || exit 2
 cat > "$work/fakegpu.json" <<J
 {"file_format_version":"1.1.0","layer":{"name":"VK_LAYER_TEST_fakegpu","type":"GLOBAL","library_path":"$work/libfakegpu.so","api_version":"1.4.0","implementation_version":"1","description":"test",

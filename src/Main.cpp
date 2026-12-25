@@ -305,7 +305,8 @@ void Start() {
                 });
                 ++done;
                 doneOnCpu += r.cpu;
-                Post(i, r.cpu ? L"完了（CPU）" : L"完了（GPU）", true, false, r.device + (r.note.empty() ? L"" : L"\n" + r.note), r.cpu && s.gpu != L"-1");
+                const std::wstring kind = r.saved.empty() ? L"" : L" " + r.saved.substr(0, r.saved.find(L'（'));
+                Post(i, (r.cpu ? L"完了（CPU）" : L"完了（GPU）") + kind, true, false, (r.saved.empty() ? L"" : r.saved + L"\n") + r.device + (r.note.empty() ? L"" : L"\n" + r.note), r.cpu && s.gpu != L"-1");
             } catch (const Cancelled&) {
                 Post(i, L"中止", false);
             } catch (const ImageError& e) {
@@ -403,7 +404,7 @@ void Load() {
     Check(number(L"long_edge", 0) ? ID_BY_EDGE : ID_BY_SCALE, true);
     SetWindowTextW(Get(ID_SCALE), text(L"scale", L"2").c_str());
     SetWindowTextW(Get(ID_EDGE), text(L"edge", L"3840").c_str());
-    SendMessageW(Get(ID_FORMAT), CB_SETCURSEL, std::min(2u, (unsigned)number(L"format", 0)), 0);
+    SendMessageW(Get(ID_FORMAT), CB_SETCURSEL, std::min(4u, (unsigned)number(L"format", 0)), 0);
     wchar_t gpu[256];
     GetPrivateProfileStringW(L"settings", L"gpu", L"", gpu, 256, ini.c_str());
     savedGpu = gpu;
@@ -452,7 +453,7 @@ void Create() {
     Add(L"STATIC", L"px", SS_CENTERIMAGE, 205);
     Add(L"STATIC", L"保存形式", SS_CENTERIMAGE, 206);
     Add(L"COMBOBOX", L"", drop, ID_FORMAT);
-    for (const wchar_t* s : {L"PNG", L"WebP（可逆）", L"JPEG（品質95）"}) SendMessageW(Get(ID_FORMAT), CB_ADDSTRING, 0, (LPARAM)s);
+    for (const wchar_t* s : {L"PNG", L"WebP（可逆）", L"JPEG（品質95）", L"AVIF（4:4:4・高画質）", L"AVIFとWebPの小さい方"}) SendMessageW(Get(ID_FORMAT), CB_ADDSTRING, 0, (LPARAM)s);
     Add(L"STATIC", L"処理装置", SS_CENTERIMAGE, 207);
     Add(L"COMBOBOX", L"", drop, ID_GPU);
     Add(L"BUTTON", L"拡大開始", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_START);
@@ -485,7 +486,7 @@ void Layout() {
     place(ID_SCALE, 162, top + 36, 70, 300);   place(204, 238, top + 36, 24, 26);
     place(ID_BY_EDGE, 278, top + 36, 56, 26);  place(ID_EDGE, 336, top + 36, 84, 300);
     place(205, 426, top + 36, 24, 26);         place(ID_TTA, 468, top + 36, 240, 26);
-    place(206, 12, top + 72, 90, 26);  place(ID_FORMAT, 104, top + 72, 150, 300);
+    place(206, 12, top + 72, 90, 26);  place(ID_FORMAT, 104, top + 72, 168, 300);
     place(207, 278, top + 72, 74, 26);  place(ID_GPU, 354, top + 72, 284, 300);
     place(ID_CLEAR, w - 372, top + 108, 120, 32);
     place(ID_STOP, w - 244, top + 108, 90, 32);
