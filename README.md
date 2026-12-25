@@ -4,11 +4,11 @@
 
 1. 画像かフォルダーをウィンドウへドロップ
 2. アルゴリズムとノイズ除去を選ぶ
-3. 倍率か長辺を指定して「拡大開始」
+3. 倍率、長辺、短辺のどれかで大きさを指定して「拡大開始」
 
-画像は元と同じ場所に `名前_アルゴリズム_x2.png` の形で保存し、既存ファイルは上書きしない。フォルダーは構造を保って `フォルダー名_upscaled` に保存する。
+画像は元と同じ場所に `名前_アルゴリズム_x2.png` の形で保存し（長辺指定は `_3840px`、短辺指定は `_short2160px`）、既存ファイルは上書きしない。フォルダーは構造を保って `フォルダー名_upscaled` に保存する。
 
-アルゴリズムは waifu2x、Real-CUGAN、Real-ESRGAN、AnimeSharpV4。入力はPNG・JPEG・WebP・BMP・TIFF・GIF（先頭の1枚）、出力はPNG・可逆WebP・JPEG。
+アルゴリズムは waifu2x、Real-CUGAN、Real-ESRGAN、AnimeSharpV4。入力はPNG・JPEG・WebP・AVIF・BMP・TIFF・GIF（先頭の1枚）、出力はPNG・可逆WebP・JPEG・AVIFと、AVIFと可逆WebPの小さい方。
 
 ## 動作
 
@@ -18,13 +18,18 @@
 - 使っている装置とCPUに切り替えた理由は、ウィンドウの一番下に出る。画像ごとの装置は「完了（GPU）」「完了（CPU）」と、マウスを重ねたときの説明に出る。
 - CPU処理はどのアルゴリズムでも使えるが、とても遅い。TTAは無効になる。
 - AnimeSharpV4は、描き込みと平坦な部分が隣り合うところに、ごく薄い段差が出ることがある（[詳細](docs/animesharpv4.md)）。
-- EXIFの向きは画素に反映する。RGB画像とWebPのICCプロファイルは引き継ぐ。その他のメタデータは引き継がない。
+- EXIFの向きは画素に反映する。RGB画像とWebP、AVIFのICCプロファイルは引き継ぐ。その他のメタデータは引き継がない。
 - 透明部分のある画像は、JPEGを選んでもPNGで保存する。
 - WebPの出力は1辺16383pxまで。アニメーションWebPは読めない。
+- 「AVIF（4:4:4・高画質）」は、色を間引かない10bitの非可逆。見た目に劣化がない画質に合わせてある（[根拠と測定結果](docs/avif.md)）。透明度は劣化しない。1辺32768px、約2億6800万画素まで。
+- 「AVIFとWebPの小さい方」は、上のAVIFと可逆WebPを両方作り、小さい方だけを残す。選ばれた形式とサイズは画像の下に、もう一方のサイズはマウスを重ねたときの説明に出る。片方しか作れなければそれを残す。写真や描き込みの多い絵はAVIF、単純な図はWebPになりやすい。
+- AVIFは同梱の復号器で読み、10bit以上は8bitに落とす。HDR（PQ・HLG）とアニメーションは読めない。
 
 ## 実機確認
 
 ZIPをすべて展開してから `gpu-check.exe` をダブルクリックすると、全アルゴリズムを本体と同じ処理で動かす。GPUは2000×1500、CPUは200×150の画像を使い、GPU名、成否、所要時間、使った装置、切り替えの経過を隣の `gpu-check-result.txt` に書く。
+
+GTX 1050 TiのWindows PCでは、GPUとCPUの全アルゴリズムが成功した（[結果](docs/evidence/kit/gtx1050ti.txt)）。このとき調べたのは上の範囲だけで、AVIF、短辺の指定、途中でGPUを失う場合、複数のGPUは実機で確かめていない。IrfanViewでの表示も未確認。
 
 ## AnimeSharpV4のライセンス
 
@@ -32,7 +37,7 @@ ZIPをすべて展開してから `gpu-check.exe` をダブルクリックする
 
 ## ビルド
 
-[llvm-mingw](https://github.com/mstorsjo/llvm-mingw) の `bin` をPATHに入れて `./build.sh`。CMakeとNinjaも使う。libwebpとncnnはsubmoduleで、初回に自動で取得する。`./build.sh test` で `build/test.exe` も作る。`tests/run.sh` は、GPUあり・なし・途中の故障などをWineで再現して確かめる。`./package.sh <公式配布ZIPのフォルダー> <変換したモデルのフォルダー>` は、ZIPとモデルのSHA-256を照合して下の配置を組み立て、`dist/` にZIPを作る。
+[llvm-mingw](https://github.com/mstorsjo/llvm-mingw) の `bin` をPATHに入れて `./build.sh`。CMakeとNinja、NASMも使う。libwebp、ncnn、libavif、libaomはsubmoduleで、初回に自動で取得する。`./build.sh test` で `build/test.exe` も作る。`tests/run.sh` は、GPUあり・なし・途中の故障などをWineで再現して確かめる。`./package.sh <公式配布ZIPのフォルダー> <変換したモデルのフォルダー>` は、ZIPとモデルのSHA-256を照合して下の配置を組み立て、`dist/` にZIPを作る。
 
 `build/` の `snowshell-lite.exe`、`gpu-check.exe`、`cpu/` を同じ場所に置き、その隣に公式配布物の中身を次のように置く。
 
