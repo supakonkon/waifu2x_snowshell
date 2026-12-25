@@ -9,7 +9,7 @@
 #include "Upscale.h"
 
 namespace {
-enum { ID_LIST = 100, ID_ALGORITHM, ID_NOISE, ID_TTA, ID_BY_SCALE, ID_SCALE, ID_BY_EDGE, ID_EDGE, ID_FORMAT, ID_START, ID_STOP, ID_CLEAR, ID_PROGRESS, ID_STATUS, ID_GPU, ID_DEVICE };
+enum { ID_LIST = 100, ID_ALGORITHM, ID_NOISE, ID_TTA, ID_BY_SCALE, ID_SCALE, ID_BY_EDGE, ID_EDGE, ID_FORMAT, ID_START, ID_STOP, ID_CLEAR, ID_PROGRESS, ID_STATUS, ID_GPU, ID_DEVICE, ID_BY_SHORT, ID_SHORT };
 const UINT WM_ITEM = WM_APP + 1, WM_FINISHED = WM_APP + 2, WM_THUMBNAIL = WM_APP + 3, WM_GPUS = WM_APP + 4, WM_DEVICE = WM_APP + 5, WM_NOISES = WM_APP + 6;
 const int Edge = 150, CellW = 176, CellH = 200;   // 96dpiでの縮小画像とマスの大きさ
 
@@ -70,12 +70,12 @@ void PreviewDevice() {
 }
 
 bool ReadTarget(Target& t) {
-    t.longEdge = Checked(ID_BY_EDGE);
-    const std::wstring s = Text(t.longEdge ? ID_EDGE : ID_SCALE);
+    t.by = Checked(ID_BY_EDGE) ? ByLongEdge : Checked(ID_BY_SHORT) ? ByShortEdge : ByScale;
+    const std::wstring s = Text(t.by == ByLongEdge ? ID_EDGE : t.by == ByShortEdge ? ID_SHORT : ID_SCALE);
     wchar_t* end = nullptr;
     t.value = wcstod(s.c_str(), &end);
     if (end == s.c_str() || *end) return false;
-    return t.longEdge ? t.value >= 1 && t.value <= 65535 && t.value == std::floor(t.value) : t.value >= 1 && t.value <= 16;
+    return t.by == ByScale ? t.value >= 1 && t.value <= 16 : t.value >= 1 && t.value <= 65535 && t.value == std::floor(t.value);
 }
 
 void Redraw(size_t i) { ListView_RedrawItems(Get(ID_LIST), (int)i, (int)i); }
@@ -95,9 +95,10 @@ void RefreshSizes() {
 }
 
 void RefreshControls() {
-    for (int id : {ID_ALGORITHM, ID_NOISE, ID_TTA, ID_BY_SCALE, ID_BY_EDGE, ID_FORMAT, ID_GPU}) EnableWindow(Get(id), !running);
+    for (int id : {ID_ALGORITHM, ID_NOISE, ID_TTA, ID_BY_SCALE, ID_BY_EDGE, ID_BY_SHORT, ID_FORMAT, ID_GPU}) EnableWindow(Get(id), !running);
     EnableWindow(Get(ID_SCALE), !running && Checked(ID_BY_SCALE));
     EnableWindow(Get(ID_EDGE), !running && Checked(ID_BY_EDGE));
+    EnableWindow(Get(ID_SHORT), !running && Checked(ID_BY_SHORT));
     EnableWindow(Get(ID_START), !running && !items.empty());
     EnableWindow(Get(ID_CLEAR), !running && !items.empty());
     EnableWindow(Get(ID_STOP), running && !cancel);
@@ -268,7 +269,7 @@ void Start() {
     s.gpu = device <= 0 ? L"" : device <= (int)gpus.size() ? gpus[device - 1].id : L"-1";
     if (device > 0 && device <= (int)gpus.size()) s.gpuName = gpus[device - 1].name;
     if (!ReadTarget(s.target)) {
-        MessageBoxW(window, L"倍率は1～16、長辺は1～65535の整数で指定してください。", L"Snowshell Lite", MB_ICONINFORMATION);
+        MessageBoxW(window, L"倍率は1～16、長辺と短辺は1～65535の整数で指定してください。", L"Snowshell Lite", MB_ICONINFORMATION);
         return;
     }
     for (bool cpu : {false, true}) {   // 途中でCPUに切り替わることもあるので両方要る
@@ -404,9 +405,11 @@ void Load() {
     SendMessageW(Get(ID_ALGORITHM), CB_SETCURSEL, algorithm >= 0 && algorithm < (int)Algorithms().size() ? algorithm : 0, 0);
     FillNoise(number(L"noise", 0));
     Check(ID_TTA, number(L"tta", 0) != 0);
-    Check(number(L"long_edge", 0) ? ID_BY_EDGE : ID_BY_SCALE, true);
+    const int by = number(L"long_edge", 0);   // 名前は、倍率か長辺かの2択だったころのもの
+    Check(by == ByShortEdge ? ID_BY_SHORT : by ? ID_BY_EDGE : ID_BY_SCALE, true);
     SetWindowTextW(Get(ID_SCALE), text(L"scale", L"2").c_str());
     SetWindowTextW(Get(ID_EDGE), text(L"edge", L"3840").c_str());
+    SetWindowTextW(Get(ID_SHORT), text(L"short", L"2160").c_str());
     SendMessageW(Get(ID_FORMAT), CB_SETCURSEL, std::min(4u, (unsigned)number(L"format", 0)), 0);
     wchar_t gpu[256];
     GetPrivateProfileStringW(L"settings", L"gpu", L"", gpu, 256, ini.c_str());
@@ -419,9 +422,10 @@ void SaveSettings() {
     put(L"algorithm", std::to_wstring(Selected(ID_ALGORITHM)));
     put(L"noise", std::to_wstring(NoiseLevel()));
     put(L"tta", Checked(ID_TTA) ? L"1" : L"0");
-    put(L"long_edge", Checked(ID_BY_EDGE) ? L"1" : L"0");
+    put(L"long_edge", std::to_wstring(Checked(ID_BY_SHORT) ? ByShortEdge : Checked(ID_BY_EDGE) ? ByLongEdge : ByScale));
     put(L"scale", Text(ID_SCALE));
     put(L"edge", Text(ID_EDGE));
+    put(L"short", Text(ID_SHORT));
     put(L"format", std::to_wstring(Selected(ID_FORMAT)));
     put(L"gpu", savedGpu);
 }
@@ -444,21 +448,25 @@ void Create() {
     for (const Algorithm& a : Algorithms()) SendMessageW(Get(ID_ALGORITHM), CB_ADDSTRING, 0, (LPARAM)a.label);
     Add(L"STATIC", L"ノイズ除去", SS_CENTERIMAGE, 202);
     Add(L"COMBOBOX", L"", drop, ID_NOISE);
-    Add(L"BUTTON", L"高品質（TTA・約8倍の時間）", BS_AUTOCHECKBOX | WS_TABSTOP, ID_TTA);
     Add(L"STATIC", L"大きさ", SS_CENTERIMAGE, 203);
     Add(L"BUTTON", L"倍率", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, ID_BY_SCALE);
     Add(L"BUTTON", L"長辺", BS_AUTORADIOBUTTON, ID_BY_EDGE);
+    Add(L"BUTTON", L"短辺", BS_AUTORADIOBUTTON, ID_BY_SHORT);
     Add(L"COMBOBOX", L"", CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_TABSTOP | WS_GROUP, ID_SCALE);
     for (const wchar_t* s : {L"1.5", L"2", L"3", L"4"}) SendMessageW(Get(ID_SCALE), CB_ADDSTRING, 0, (LPARAM)s);
     Add(L"STATIC", L"倍", SS_CENTERIMAGE, 204);
     Add(L"COMBOBOX", L"", CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_TABSTOP, ID_EDGE);
     for (const wchar_t* s : {L"1920", L"2560", L"3840", L"4096", L"7680"}) SendMessageW(Get(ID_EDGE), CB_ADDSTRING, 0, (LPARAM)s);
     Add(L"STATIC", L"px", SS_CENTERIMAGE, 205);
+    Add(L"COMBOBOX", L"", CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_TABSTOP, ID_SHORT);
+    for (const wchar_t* s : {L"1080", L"1440", L"2160", L"2880", L"4320"}) SendMessageW(Get(ID_SHORT), CB_ADDSTRING, 0, (LPARAM)s);
+    Add(L"STATIC", L"px", SS_CENTERIMAGE, 208);
     Add(L"STATIC", L"保存形式", SS_CENTERIMAGE, 206);
     Add(L"COMBOBOX", L"", drop, ID_FORMAT);
     for (const wchar_t* s : {L"PNG", L"WebP（可逆）", L"JPEG（品質95）", L"AVIF（4:4:4・高画質）", L"AVIFとWebPの小さい方"}) SendMessageW(Get(ID_FORMAT), CB_ADDSTRING, 0, (LPARAM)s);
     Add(L"STATIC", L"処理装置", SS_CENTERIMAGE, 207);
     Add(L"COMBOBOX", L"", drop, ID_GPU);
+    Add(L"BUTTON", L"高品質（TTA・約8倍の時間）", BS_AUTOCHECKBOX | WS_TABSTOP, ID_TTA);
     Add(L"BUTTON", L"拡大開始", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_START);
     Add(L"BUTTON", L"中止", WS_TABSTOP, ID_STOP);
     Add(L"BUTTON", L"一覧を空にする", WS_TABSTOP, ID_CLEAR);
@@ -488,9 +496,12 @@ void Layout() {
     place(203, 12, top + 36, 90, 26);  place(ID_BY_SCALE, 104, top + 36, 56, 26);
     place(ID_SCALE, 162, top + 36, 70, 300);   place(204, 238, top + 36, 24, 26);
     place(ID_BY_EDGE, 278, top + 36, 56, 26);  place(ID_EDGE, 336, top + 36, 84, 300);
-    place(205, 426, top + 36, 24, 26);         place(ID_TTA, 468, top + 36, 240, 26);
+    place(205, 426, top + 36, 24, 26);
+    place(ID_BY_SHORT, 466, top + 36, 56, 26); place(ID_SHORT, 524, top + 36, 84, 300);
+    place(208, 614, top + 36, 24, 26);
     place(206, 12, top + 72, 90, 26);  place(ID_FORMAT, 104, top + 72, 168, 300);
     place(207, 278, top + 72, 74, 26);  place(ID_GPU, 354, top + 72, 284, 300);
+    place(ID_TTA, 104, top + 111, 230, 26);
     place(ID_CLEAR, w - 372, top + 108, 120, 32);
     place(ID_STOP, w - 244, top + 108, 90, 32);
     place(ID_START, w - 146, top + 108, 134, 32);
@@ -551,10 +562,10 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
                 PreviewDevice();
             }
             break;
-        case ID_BY_SCALE: case ID_BY_EDGE:
+        case ID_BY_SCALE: case ID_BY_EDGE: case ID_BY_SHORT:
             RefreshControls(); RefreshSizes();
             break;
-        case ID_SCALE: case ID_EDGE:
+        case ID_SCALE: case ID_EDGE: case ID_SHORT:
             if (HIWORD(wp) == CBN_EDITCHANGE) RefreshSizes();
             // 選択直後はまだ文字列が変わっていないので、後で更新する
             else if (HIWORD(wp) == CBN_SELCHANGE) PostMessageW(h, WM_COMMAND, MAKEWPARAM(LOWORD(wp), CBN_EDITCHANGE), lp);

@@ -67,10 +67,11 @@ inline const std::vector<Algorithm>& Algorithms() {
 
 struct Size { unsigned w = 0, h = 0; bool operator==(const Size& o) const { return w == o.w && h == o.h; } };
 struct Pass { int scale, noise; };
-struct Target { bool longEdge = false; double value = 2.0; };
+enum { ByScale, ByLongEdge, ByShortEdge };   // 設定ファイルにこの番号で保存している
+struct Target { int by = ByScale; double value = 2.0; };
 
 inline Size TargetSize(Size in, Target t) {
-    const double f = t.longEdge ? t.value / std::max(in.w, in.h) : t.value;
+    const double f = t.by == ByScale ? t.value : t.value / (t.by == ByLongEdge ? std::max(in.w, in.h) : std::min(in.w, in.h));
     auto edge = [f](unsigned v) { return (unsigned)std::max(1.0, std::floor(v * f + 0.5)); };
     return {edge(in.w), edge(in.h)};
 }

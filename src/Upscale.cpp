@@ -314,7 +314,7 @@ Result Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cance
     Size check = in;
     for (const Pass& p : passes) {
         check = {check.w * p.scale, check.h * p.scale};
-        if ((unsigned long long)check.w * check.h * 4 > 0x7fffffffULL) throw ImageError{L"出力が大きすぎます。倍率か長辺を下げてください"};
+        if ((unsigned long long)check.w * check.h * 4 > 0x7fffffffULL) throw ImageError{L"出力が大きすぎます。倍率か長辺・短辺を下げてください"};
     }
 
     if (s.format == Format::Webp && std::max(out.w, out.h) > WebpMaxEdge) throw ImageError{L"WebPは1辺16383pxまでです。PNGを選んでください"};
@@ -400,7 +400,7 @@ Result Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cance
     const Saved saved = SaveFinal(current, temporary.path, out, format, job.input, &cancel);
     if (cancel) throw Cancelled{};
     result.saved = saved.note;
-    const std::wstring label = s.target.longEdge ? Number(s.target.value) + L"px" : L"x" + Number(s.target.value);
+    const std::wstring label = s.target.by == ByScale ? L"x" + Number(s.target.value) : (s.target.by == ByShortEdge ? L"short" : L"") + Number(s.target.value) + L"px";
     result.path = Publish(temporary.path, folder + L"\\" + name + L"_" + a.tag + L"_" + label, saved.format == Format::Jpeg ? L".jpg" : saved.format == Format::Webp ? L".webp" : saved.format == Format::Avif ? L".avif" : L".png");
     temporary.path.clear();
     return result;

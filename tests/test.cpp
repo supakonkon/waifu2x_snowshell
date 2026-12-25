@@ -407,6 +407,9 @@ int wmain(int argc, wchar_t** argv) {
     Expect(!failures, "all algorithm/noise/scale plans reach target with an existing model");
     Expect(TargetSize({1000, 333}, {true, 3840}) == Size{3840, 1279}, "long edge landscape");
     Expect(TargetSize({333, 1000}, {true, 3840}) == Size{1279, 3840}, "long edge portrait");
+    Expect(TargetSize({1000, 333}, {ByShortEdge, 2160}) == Size{6486, 2160}, "short edge landscape");
+    Expect(TargetSize({333, 1000}, {ByShortEdge, 2160}) == Size{2160, 6486}, "short edge portrait");
+    Expect(TargetSize({700, 700}, {ByShortEdge, 1080}) == Size{1080, 1080}, "short edge square");
 
     const char* expect[] = {"", "RGBW", "GRWB", "WBGR", "BWRG", "RBGW", "BRWG", "WGBR", "GWRB"};
     for (int o = 1; o <= 8; ++o) {
@@ -441,6 +444,10 @@ int wmain(int argc, wchar_t** argv) {
     s.target = {true, 150};
     auto r = run(jp, s);
     Expect(r != L"!" && ReadSize(r) == Size{150, 113} && Corners(r) == "RGBW", "waifu2x long edge via 2 passes and downscale");
+    Expect(Ends(r, L"_waifu2x_150px.png"), "long edge name unchanged");
+    s.target = {ByShortEdge, 150};
+    r = run(jp, s);
+    Expect(r != L"!" && ReadSize(r) == Size{200, 150} && Corners(r) == "RGBW" && Ends(r, L"_waifu2x_short150px.png"), "waifu2x short edge via 2 passes and downscale, told apart by name");
     s.algorithm = 3; s.noise = 2; s.target = {false, 3}; seen.clear();
     r = run(jp, s, dir + L"\\out\\深い\\階層");
     Expect(r != L"!" && ReadSize(r) == Size{192, 144} && seen.find(L"2/2") != std::wstring::npos, "cugan noise 2 x3 via 2 passes, nested output");
@@ -506,6 +513,10 @@ int wmain(int argc, wchar_t** argv) {
     s = {};
     s.format = Format::Png; s.target = {true, 32};
     Expect(run(jp, s) == L"!", "refuses to shrink");
+    s.target = {ByShortEdge, 47};
+    Expect(run(jp, s) == L"!", "refuses to shrink by short edge");
+    s.target = {ByShortEdge, 65535};
+    Expect(run(jp, s) == L"!", "short edge too large reported before work");
     s.target = {false, 2};
     const std::wstring black = dir + L"\\black.png";
     Make(black, 64, 48, false, 0, true);
