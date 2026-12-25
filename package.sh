@@ -34,6 +34,9 @@ cp "$work"/waifu2x-ncnn-vulkan-20220728/*/waifu2x-ncnn-vulkan.exe "$work"/waifu2
 cp third_party/ncnn/LICENSE.txt "$out/licenses/ncnn.txt"
 cp docs/animesharpv4-license.txt "$out/licenses/animesharpv4.txt"
 cp third_party/libwebp/COPYING "$out/licenses/libwebp.txt"
+cp third_party/libavif/LICENSE "$out/licenses/libavif.txt"   # 同梱のlibyuvとdav1d由来の部分を含む
+a=third_party/aom
+for f in LICENSE PATENTS third_party/libyuv/LICENSE third_party/fastfeat/LICENSE third_party/vector/LICENSE third_party/x86inc/LICENSE; do printf '==== %s ====\n\n' "$f"; cat "$a/$f"; echo; done > "$out/licenses/libaom.txt"
 cp "$(dirname "$(command -v x86_64-w64-mingw32-clang)")/../LICENSE.TXT" "$out/licenses/llvm-openmp.txt"
 rm -f dist/snowshell-lite.zip
 (cd "$work" && zip -qr -X "$OLDPWD/dist/snowshell-lite.zip" snowshell-lite)
