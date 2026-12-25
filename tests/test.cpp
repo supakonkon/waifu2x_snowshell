@@ -5,6 +5,7 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 #include "Upscale.h"
+#include <avif/avif.h>
 #include <webp/encode.h>
 #include <webp/mux.h>
 using Microsoft::WRL::ComPtr;
@@ -47,7 +48,7 @@ void Make(const std::wstring& path, UINT w, UINT h, bool alpha, int orientation 
 }
 // 相対位置の画素を R/G/B/W/K/透明(-) の1文字で返す
 char At(std::wstring path, double x, double y) {
-    if (path.size() > 5 && path.substr(path.size() - 5) == L".webp") { Normalize(path, path + L".check.png"); path += L".check.png"; }
+    if (path.size() > 5 && (path.substr(path.size() - 5) == L".webp" || path.substr(path.size() - 5) == L".avif")) { Normalize(path, path + L".check.png"); path += L".check.png"; }
     auto f = F(); ComPtr<IWICBitmapDecoder> d; ComPtr<IWICBitmapFrameDecode> fr; ComPtr<IWICBitmapSource> c;
     if (FAILED(f->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &d))) return '?';
     d->GetFrame(0, &fr); WICConvertBitmapSource(GUID_WICPixelFormat32bppBGRA, fr.Get(), &c);
@@ -69,6 +70,41 @@ bool Same(std::wstring a, std::wstring b) {
         px[k].resize((size_t)w * h * 4); c->CopyPixels(nullptr, w * 4, (UINT)px[k].size(), px[k].data()); ++k;
     }
     return !px[0].empty() && px[0] == px[1];
+}
+
+// 色の差の最大。透明度が違えば255、透明な部分の色は見ない
+int Farthest(const std::wstring& a, const std::wstring& b) {
+    Size m, n; const auto p = ReadPixels(a, m), q = ReadPixels(b, n);
+    if (!(m == n)) return 255;
+    int farthest = 0;
+    for (size_t i = 0; i < p.size(); ++i) {
+        if (p[i | 3] != q[i | 3]) return 255;
+        if (p[i | 3]) farthest = std::max(farthest, abs(p[i] - q[i]));
+    }
+    return farthest;
+}
+
+// Make()と同じ4隅の、ほかのソフトが作るようなAVIF
+struct AvifOptions { avifPixelFormat yuv = AVIF_PIXEL_FORMAT_YUV420; int depth = 10; avifRange range = AVIF_RANGE_LIMITED; bool alpha = false, premultiplied = false; int irot = -1, imir = -1, exif = 0, frames = 1; bool clap = false; int primaries = 1, transfer = 13; };
+void MakeAvif(const std::wstring& path, UINT w, UINT h, const AvifOptions& o) {
+    avifImage* image = avifImageCreate(w, h, o.depth, o.yuv);
+    image->yuvRange = o.range; image->matrixCoefficients = 6; image->colorPrimaries = (avifColorPrimaries)o.primaries; image->transferCharacteristics = (avifTransferCharacteristics)o.transfer; image->alphaPremultiplied = o.premultiplied;
+    std::vector<BYTE> p((size_t)w * h * 4);
+    for (UINT y = 0; y < h; ++y) for (UINT x = 0; x < w; ++x) {
+        BYTE* q = &p[(size_t)(y * w + x) * 4]; const bool r = x >= w / 2, b = y >= h / 2;
+        q[0] = r == b ? 230 : 20; q[1] = r ? 230 : 20; q[2] = b ? 230 : 20; q[3] = o.alpha && r && !b ? 0 : 255;
+    }
+    avifRGBImage rgb; avifRGBImageSetDefaults(&rgb, image); rgb.depth = 8; rgb.format = AVIF_RGB_FORMAT_RGBA; rgb.ignoreAlpha = !o.alpha; rgb.pixels = p.data(); rgb.rowBytes = w * 4;
+    bool ok = avifImageRGBToYUV(image, &rgb) == AVIF_RESULT_OK;
+    if (o.exif) { const uint8_t e[] = {'I','I',42,0,8,0,0,0,1,0,0x12,1,3,0,1,0,0,0,(uint8_t)o.exif,0,0,0,0,0,0,0}; ok = ok && avifImageSetMetadataExif(image, e, sizeof e) == AVIF_RESULT_OK; image->transformFlags = AVIF_TRANSFORM_NONE; }
+    if (o.irot >= 0) image->transformFlags |= AVIF_TRANSFORM_IROT, image->irot.angle = (uint8_t)o.irot;
+    if (o.imir >= 0) image->transformFlags |= AVIF_TRANSFORM_IMIR, image->imir.axis = (uint8_t)o.imir;
+    if (o.clap) { image->transformFlags |= AVIF_TRANSFORM_CLAP; const avifCropRect c = {0, 0, w / 2, h / 2}; avifDiagnostics d; ok = ok && avifCleanApertureBoxFromCropRect(&image->clap, &c, w, h, &d); }
+    avifEncoder* e = avifEncoderCreate(); e->speed = 9; avifRWData data = AVIF_DATA_EMPTY;
+    for (int i = 0; i < o.frames; ++i) ok = ok && avifEncoderAddImage(e, image, 1, o.frames == 1 ? AVIF_ADD_IMAGE_FLAG_SINGLE : AVIF_ADD_IMAGE_FLAG_NONE) == AVIF_RESULT_OK;
+    ok = ok && avifEncoderFinish(e, &data) == AVIF_RESULT_OK;
+    FILE* f = _wfopen(path.c_str(), L"wb"); if (ok) fwrite(data.data, 1, data.size, f); fclose(f);
+    avifRWDataFree(&data); avifEncoderDestroy(e); avifImageDestroy(image);
 }
 
 void Print(const std::wstring& s) { char b[4096]; WideCharToMultiByte(CP_UTF8, 0, s.c_str(), -1, b, sizeof b, nullptr, nullptr); printf("     %s\n", b); fflush(stdout); }
@@ -260,11 +296,50 @@ void Avif(const std::wstring& dir) {
     for (const auto& in : {jp, alpha}) {
         s.format = Format::Avif; r = run(in, s);
         Expect(Ends(r, L".avif") && saved.empty(), "avif output");
+        const int farthest = Farthest(r, run(in, (s.format = Format::Png, s)));
+        Print(L"farthest " + std::to_wstring(farthest));
+        Expect(farthest <= 12 && HasAlpha(r) == (in == alpha), "avif output is close to png output, transparency identical");
+        const auto avif = r, round = run(avif, (s.format = Format::Avif, s));
+        Expect(round != L"!" && ReadSize(round) == Size{256, 192} && Corners(round) == Corners(in), "avif input to avif output");
+        Size t; const auto thumb = Thumbnail(avif, 50, t);
+        Expect(t == Size{50, 38} && thumb.size() == 50u * 38 * 4, "avif thumbnail");
         s.format = Format::Smaller; r = run(in, s); Print(saved);
         Expect(saved.find(Ends(r, L".avif") ? L"AVIF " : L"WebP ") == 0 && Has(saved, Ends(r, L".avif") ? L"（WebPは" : L"（AVIFは"), "smaller: extension and description agree");
         const std::wstring flat = in + L".flat.webp";
         const Saved k = SaveFinal(in, flat, {64, 48}, Format::Smaller, in); Print(k.note);
         Expect(k.format == Format::Webp && k.note.find(L"WebP ") == 0 && Has(k.note, L"（AVIFは") && Same(in, flat), "smaller: lossless webp wins on flat colours, and says so");
+    }
+    // ほかのソフトが作るようなAVIF
+    {
+        const std::wstring p = dir + L"\\made.avif";
+        auto refused = [&](const wchar_t* why) { try { ReadSize(p); Thumbnail(p, 50, *std::make_unique<Size>()); } catch (const ImageError& e) { Print(e.message); return Has(e.message, why); } return false; };
+        for (avifPixelFormat yuv : {AVIF_PIXEL_FORMAT_YUV420, AVIF_PIXEL_FORMAT_YUV422, AVIF_PIXEL_FORMAT_YUV444}) for (int depth : {8, 10, 12}) for (avifRange range : {AVIF_RANGE_LIMITED, AVIF_RANGE_FULL}) for (int a : {0, 1, 2}) {
+            AvifOptions o; o.yuv = yuv; o.depth = depth; o.range = range; o.alpha = a; o.premultiplied = a == 2;
+            MakeAvif(p, 65, 49, o);
+            if (!(ReadSize(p) == Size{65, 49}) || HasAlpha(p) != (a > 0) || Corners(p) != (a ? "R-BW" : "RGBW")) { printf("     yuv %d depth %d range %d alpha %d\n", yuv, depth, range, a); ++failures; }
+        }
+        Expect(!failures, "avif subsampling, depth, range and alpha");
+        AvifOptions o; o.yuv = AVIF_PIXEL_FORMAT_YUV400; MakeAvif(p, 64, 48, o);
+        const std::string gray = Corners(p); Print(std::wstring(gray.begin(), gray.end()));
+        Expect(gray == "KWKW", "monochrome avif");
+        const char* turned[4][3] = {{"RGBW", "BWRG", "GRWB"}, {"GWRB", "RBGW", "WGBR"}, {"WBGR", "GRWB", "BWRG"}, {"BRWG", "WGBR", "RBGW"}};   // [左回りの角度][反転なし、上下、左右]
+        for (int angle = 0; angle < 4; ++angle) for (int mirror = -1; mirror < 2; ++mirror) {
+            o = {}; o.irot = angle; o.imir = mirror; o.exif = 6;   // EXIFの向きは見ない
+            MakeAvif(p, 64, 48, o);
+            Expect(Corners(p) == turned[angle][mirror + 1] && ReadSize(p).w == (angle % 2 ? 48u : 64u), "avif rotation and mirror, exif orientation ignored");
+        }
+        o = {}; o.clap = true; o.irot = 1; MakeAvif(p, 64, 48, o);
+        Expect(ReadSize(p) == Size{24, 32} && Corners(p) == "RRRR", "avif clean aperture, then rotation");
+        o = {}; o.primaries = 12; MakeAvif(p, 64, 48, o);
+        SaveFinal(p, p + L".webp", {64, 48}, Format::Webp, p);
+        FILE* f = _wfopen((p + L".webp").c_str(), L"rb"); std::string d(200000, 0); d.resize(fread(&d[0], 1, d.size(), f)); fclose(f);
+        Expect(d.find("ICCP") != std::string::npos && d.find("mntrRGB XYZ ") != std::string::npos, "display p3 without icc gets a profile");
+        o = {}; o.transfer = 16; MakeAvif(p, 64, 48, o); Expect(refused(L"HDR"), "pq avif refused");
+        o = {}; o.transfer = 18; MakeAvif(p, 64, 48, o); Expect(refused(L"HDR"), "hlg avif refused");
+        o = {}; o.frames = 3; MakeAvif(p, 64, 48, o); Expect(refused(L"アニメーション"), "animated avif refused");
+        MakeAvif(p, 64, 48, {});
+        f = _wfopen(p.c_str(), L"rb+"); fseek(f, 0, SEEK_END); const long length = ftell(f); _chsize(_fileno(f), length - 40); fclose(f);
+        Expect(refused(L"AVIFを読めません"), "truncated avif refused");
     }
     {
         const std::wstring noisy = dir + L"\\noisy.png", wide = dir + L"\\wide.png", out = dir + L"\\saved.tmp";

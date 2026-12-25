@@ -6,7 +6,9 @@
 #include <webp/encode.h>
 #include <webp/mux.h>
 #include <avif/avif.h>
+#include <cmath>
 #include <cstring>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -83,14 +85,25 @@ std::vector<BYTE> ReadAll(const std::wstring& path) {
     return data;
 }
 
-bool IsWebp(const std::wstring& path) {
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    char head[12] = {};
+// 先頭の最大4096バイト。読めなければ空
+std::vector<BYTE> Head(const std::wstring& path) {
+    std::vector<BYTE> head(4096);
     DWORD read = 0;
-    const bool ok = ReadFile(h, head, 12, &read, nullptr) && read == 12;
-    CloseHandle(h);
-    return ok && !memcmp(head, "RIFF", 4) && !memcmp(head + 8, "WEBP", 4);
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h != INVALID_HANDLE_VALUE) { if (!ReadFile(h, head.data(), (DWORD)head.size(), &read, nullptr)) read = 0; CloseHandle(h); }
+    head.resize(read);
+    return head;
+}
+
+bool IsWebp(const std::wstring& path) {
+    const auto head = Head(path);
+    return head.size() >= 12 && !memcmp(head.data(), "RIFF", 4) && !memcmp(head.data() + 8, "WEBP", 4);
+}
+
+bool IsAvif(const std::wstring& path) {
+    const auto head = Head(path);
+    const avifROData raw = {head.data(), head.size()};
+    return avifPeekCompatibleFileType(&raw);
 }
 
 // EXIFのIFD0から向きだけを読む。
@@ -130,6 +143,127 @@ struct WebpFile {
             icc.assign(chunk.chunk.bytes, chunk.chunk.bytes + chunk.chunk.size);
             WebPDemuxReleaseChunkIterator(&chunk);
         }
+    }
+};
+
+// 色空間の番号（CICP）を、ほかの形式にも付けられるICCプロファイル（v2、行列とカーブ）に直す。sRGBと同じなら空。
+std::vector<BYTE> ProfileFromCicp(avifColorPrimaries primaries, avifTransferCharacteristics transfer) {
+    // BT.709などの伝達特性は、一般の表示ソフトにならってsRGBとみなす
+    const double gamma = transfer == AVIF_TRANSFER_CHARACTERISTICS_BT470M ? 2.2 : transfer == AVIF_TRANSFER_CHARACTERISTICS_BT470BG ? 2.8 : transfer == AVIF_TRANSFER_CHARACTERISTICS_LINEAR ? 1.0 : 0;
+    float p[8], srgb[8];
+    avifColorPrimariesGetValues(primaries, p);   // 知らない番号と未指定はsRGBと同じ値が返る
+    avifColorPrimariesGetValues(AVIF_COLOR_PRIMARIES_SRGB, srgb);
+    if (!gamma && !memcmp(p, srgb, sizeof(p))) return {};
+    using Row = double[3];
+    // 原色と白色点のXYZを、ICCの基準のD50にBradford変換で合わせてから、原色の強さを求める
+    static const double bradford[3][3] = {{0.8951, 0.2664, -0.1614}, {-0.7502, 1.7135, 0.0367}, {0.0389, -0.0685, 1.0296}};
+    static const double d50[3] = {0.9642, 1.0, 0.8249};
+    auto det = [](const Row* m) { return m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]); };
+    auto solve = [&](const Row* m, const double* v, double* x) {
+        for (int c = 0; c < 3; ++c) {
+            double t[3][3];
+            for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) t[i][j] = j == c ? v[i] : m[i][j];
+            x[c] = det(t) / det(m);
+        }
+    };
+    auto apply = [](const Row* m, const double* v, double* x) { for (int i = 0; i < 3; ++i) x[i] = m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2]; };
+    double xyz[4][3], white[3], target[3], colorant[3][3], strength[3];
+    for (int c = 0; c < 4; ++c) { xyz[c][0] = p[c * 2] / p[c * 2 + 1]; xyz[c][1] = 1; xyz[c][2] = (1 - p[c * 2] - p[c * 2 + 1]) / p[c * 2 + 1]; }
+    apply(bradford, xyz[3], white);
+    apply(bradford, d50, target);
+    for (int c = 0; c < 3; ++c) {
+        double cone[3], adapted[3];
+        apply(bradford, xyz[c], cone);
+        for (int i = 0; i < 3; ++i) cone[i] *= target[i] / white[i];
+        solve(bradford, cone, adapted);
+        for (int i = 0; i < 3; ++i) colorant[i][c] = adapted[i];
+    }
+    solve(colorant, d50, strength);
+
+    std::vector<BYTE> icc(128 + 4 + 9 * 12);
+    auto u16 = [&](unsigned v) { icc.push_back((BYTE)(v >> 8)); icc.push_back((BYTE)v); };
+    auto u32 = [&](unsigned v) { u16(v >> 16); u16(v & 0xffff); };
+    auto text = [&](const char* t) { icc.insert(icc.end(), t, t + strlen(t)); };
+    auto put = [&](size_t at, unsigned v) { for (int i = 0; i < 4; ++i) icc[at + i] = (BYTE)(v >> (24 - i * 8)); };
+    auto name = [&](size_t at, const char* t) { memcpy(&icc[at], t, 4); };
+    unsigned tags = 0;
+    auto tag = [&](const char* t, size_t from) { const size_t at = 132 + tags++ * 12; name(at, t); put(at + 4, (unsigned)from); put(at + 8, (unsigned)(icc.size() - from)); };
+    auto point = [&](const char* t, double x, double y, double z) {
+        const size_t from = icc.size();
+        text("XYZ "); u32(0);
+        for (double v : {x, y, z}) u32((unsigned)(int)std::floor(v * 65536 + 0.5));
+        tag(t, from);
+    };
+    size_t from = icc.size();
+    text("desc"); u32(0); u32(5); text("CICP"); icc.resize(icc.size() + 1 + 4 + 4 + 2 + 1 + 67 + 1);   // 最後の1は4の倍数にそろえる余白
+    tag("desc", from);
+    from = icc.size();
+    text("text"); u32(0); text("CC0"); icc.push_back(0);
+    tag("cprt", from);
+    point("wtpt", d50[0], d50[1], d50[2]);
+    const char* colors[] = {"rXYZ", "gXYZ", "bXYZ"};
+    for (int c = 0; c < 3; ++c) point(colors[c], colorant[0][c] * strength[c], colorant[1][c] * strength[c], colorant[2][c] * strength[c]);
+    from = icc.size();
+    text("curv"); u32(0);
+    if (gamma) { u32(1); u16((unsigned)(gamma * 256 + 0.5)); u16(0); }
+    else {
+        u32(1024);
+        for (int i = 0; i < 1024; ++i) { const double v = i / 1023.0; u16((unsigned)((v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4)) * 65535 + 0.5)); }
+    }
+    for (const char* t : {"rTRC", "gTRC", "bTRC"}) tag(t, from);
+    put(0, (unsigned)icc.size()); put(8, 0x02100000); put(128, tags);
+    name(12, "mntr"); name(16, "RGB "); name(20, "XYZ "); name(36, "acsp");
+    for (int i = 0; i < 3; ++i) put(68 + i * 4, (unsigned)(d50[i] * 65536 + 0.5));
+    return icc;
+}
+
+struct AvifFile {
+    std::vector<BYTE> data;
+    std::unique_ptr<avifDecoder, void (*)(avifDecoder*)> decoder;
+    WICRect crop;           // 切り抜き（clap）。なければ全体
+    int orientation = 1;    // 回転（irot）と反転（imir）をEXIFの向きの番号で表したもの
+
+    explicit AvifFile(const std::wstring& path) : data(ReadAll(path)), decoder(avifDecoderCreate(), avifDecoderDestroy) {
+        if (!decoder) throw ImageError{L"メモリが足りません"};
+        decoder->strictFlags = AVIF_STRICT_DISABLED;   // 必須の情報が欠けた、古いソフトのファイルも読む
+        decoder->ignoreExif = decoder->ignoreXMP = AVIF_TRUE;   // 向きはirotとimirが正で、EXIFの向きは見ない決まり
+        decoder->maxThreads = (int)std::max(1u, std::thread::hardware_concurrency());
+        Check(avifDecoderSetIOMemory(decoder.get(), data.data(), data.size()));
+        Check(avifDecoderParse(decoder.get()));
+        const avifImage& image = *decoder->image;
+        if (decoder->imageCount > 1) throw ImageError{L"アニメーションAVIFには対応していません"};
+        if (image.transferCharacteristics == AVIF_TRANSFER_CHARACTERISTICS_PQ || image.transferCharacteristics == AVIF_TRANSFER_CHARACTERISTICS_HLG)
+            throw ImageError{L"HDR（PQ・HLG）のAVIFには対応していません"};
+        crop = {0, 0, (int)image.width, (int)image.height};
+        avifCropRect rect;
+        if (image.transformFlags & AVIF_TRANSFORM_CLAP && avifCropRectFromCleanApertureBox(&rect, &image.clap, image.width, image.height, &decoder->diag))
+            crop = {(int)rect.x, (int)rect.y, (int)rect.width, (int)rect.height};
+        static const int orientations[4][3] = {{1, 4, 2}, {8, 5, 7}, {3, 2, 4}, {6, 7, 5}};   // [左回りの角度][反転なし、上下、左右]
+        orientation = orientations[image.transformFlags & AVIF_TRANSFORM_IROT ? image.irot.angle & 3 : 0][image.transformFlags & AVIF_TRANSFORM_IMIR ? 1 + (image.imir.axis & 1) : 0];
+    }
+    static void Check(avifResult r) {
+        if (r == AVIF_RESULT_OUT_OF_MEMORY) throw ImageError{L"メモリが足りません"};
+        if (r != AVIF_RESULT_OK) throw ImageError{L"AVIFを読めません（" + std::to_wstring((int)r) + L"）"};
+    }
+    bool alpha() const { return decoder->alphaPresent; }
+    void decode(BYTE* pixels, UINT stride) {
+        const unsigned w = decoder->image->width, h = decoder->image->height;
+        Check(avifDecoderNextImage(decoder.get()));
+        if (decoder->image->width != w || decoder->image->height != h) throw ImageError{L"AVIFの大きさの情報が食い違っています"};
+        avifRGBImage rgb;
+        avifRGBImageSetDefaults(&rgb, decoder->image);
+        rgb.depth = 8;
+        rgb.format = alpha() ? AVIF_RGB_FORMAT_BGRA : AVIF_RGB_FORMAT_BGR;
+        rgb.maxThreads = decoder->maxThreads;
+        rgb.pixels = pixels;
+        rgb.rowBytes = stride;
+        Check(avifImageYUVToRGB(decoder->image, &rgb));
+    }
+    std::vector<BYTE> icc() const {
+        const avifImage& image = *decoder->image;
+        if (!image.icc.size) return ProfileFromCicp(image.colorPrimaries, image.transferCharacteristics);
+        if (image.icc.size < 128 || memcmp(image.icc.data + 16, "RGB ", 4)) return {};   // 出力はRGBなので、グレー用は付けられない
+        return {image.icc.data, image.icc.data + image.icc.size};
     }
 };
 
@@ -346,24 +480,41 @@ struct Loaded {
     bool alpha = false;
 };
 
+// 復号器に直接書き込ませるビットマップ
+ComPtr<IWICBitmap> Decode(IWICImagingFactory* f, int w, int h, bool alpha, const std::function<void(BYTE*, UINT, UINT)>& write) {
+    ComPtr<IWICBitmap> bitmap;
+    Check(f->CreateBitmap((UINT)w, (UINT)h, alpha ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat24bppBGR, WICBitmapCacheOnLoad, &bitmap), L"画像を読めません");
+    ComPtr<IWICBitmapLock> lock;
+    const WICRect all = {0, 0, w, h};
+    UINT stride = 0, size = 0;
+    BYTE* pixels = nullptr;
+    Check(bitmap->Lock(&all, WICBitmapLockWrite, &lock), L"画像を読めません");
+    Check(lock->GetStride(&stride), L"画像を読めません");
+    Check(lock->GetDataPointer(&size, &pixels), L"画像を読めません");
+    write(pixels, size, stride);
+    return bitmap;
+}
+
 Loaded Load(IWICImagingFactory* f, const std::wstring& path) {
     Loaded r;
     if (IsWebp(path)) {
         WebpFile webp(path);
-        const int w = webp.info.width, h = webp.info.height;
         r.orientation = webp.orientation;
         r.alpha = webp.info.has_alpha;
-        ComPtr<IWICBitmap> bitmap;
-        Check(f->CreateBitmap((UINT)w, (UINT)h, r.alpha ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat24bppBGR, WICBitmapCacheOnLoad, &bitmap), L"画像を読めません");
-        ComPtr<IWICBitmapLock> lock;
-        const WICRect all = {0, 0, w, h};
-        UINT stride = 0, size = 0;
-        BYTE* pixels = nullptr;
-        Check(bitmap->Lock(&all, WICBitmapLockWrite, &lock), L"画像を読めません");
-        Check(lock->GetStride(&stride), L"画像を読めません");
-        Check(lock->GetDataPointer(&size, &pixels), L"画像を読めません");
-        if (!(r.alpha ? WebPDecodeBGRAInto : WebPDecodeBGRInto)(webp.data.data(), webp.data.size(), pixels, size, (int)stride)) throw ImageError{L"WebPを読めません"};
-        r.source = bitmap;
+        r.source = Decode(f, webp.info.width, webp.info.height, r.alpha, [&](BYTE* pixels, UINT size, UINT stride) {
+            if (!(r.alpha ? WebPDecodeBGRAInto : WebPDecodeBGRInto)(webp.data.data(), webp.data.size(), pixels, size, (int)stride)) throw ImageError{L"WebPを読めません"};
+        });
+        return r;
+    }
+    if (IsAvif(path)) {
+        AvifFile avif(path);
+        r.orientation = avif.orientation;
+        r.alpha = avif.alpha();
+        ComPtr<IWICBitmapClipper> clipper;
+        Check(f->CreateBitmapClipper(&clipper), L"画像を読めません");
+        Check(clipper->Initialize(Decode(f, (int)avif.decoder->image->width, (int)avif.decoder->image->height, r.alpha,
+            [&](BYTE* pixels, UINT, UINT stride) { avif.decode(pixels, stride); }).Get(), &avif.crop), L"画像を読めません");
+        r.source = clipper;
         return r;
     }
     auto frame = Open(f, path);
@@ -420,6 +571,10 @@ Size ReadSize(const std::wstring& path) {
         WebpFile webp(path);
         s = {(unsigned)webp.info.width, (unsigned)webp.info.height};
         orientation = webp.orientation;
+    } else if (IsAvif(path)) {
+        const AvifFile avif(path);
+        s = {(unsigned)avif.crop.Width, (unsigned)avif.crop.Height};
+        orientation = avif.orientation;
     } else {
         auto f = Factory();
         auto frame = Open(f.Get(), path);
@@ -433,6 +588,7 @@ Size ReadSize(const std::wstring& path) {
 
 bool HasAlpha(const std::wstring& path) {
     if (IsWebp(path)) return WebpFile(path).info.has_alpha;
+    if (IsAvif(path)) return AvifFile(path).alpha();
     auto f = Factory();
     return Transparent(f.Get(), Open(f.Get(), path).Get());
 }
@@ -465,7 +621,7 @@ Saved SaveFinal(const std::wstring& in, const std::wstring& out, Size size, Form
     Check(image.source->GetSize(&now.w, &now.h), L"拡大結果を読めません");
     auto source = now == size ? image.source : Resize(f.Get(), image.source, image.alpha, size);
     source = Convert(source.Get(), image.alpha && format != Format::Jpeg ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat24bppBGR);
-    const auto icc = IsWebp(original) ? WebpFile(original).icc : Profile(f.Get(), Open(f.Get(), original).Get());
+    const auto icc = IsWebp(original) ? WebpFile(original).icc : IsAvif(original) ? AvifFile(original).icc() : Profile(f.Get(), Open(f.Get(), original).Get());
     if (format == Format::Smaller) return SaveSmaller(source.Get(), out, icc, cancel);
     Save(f.Get(), source.Get(), out, format, icc, cancel);
     return {format, L""};

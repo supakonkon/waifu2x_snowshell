@@ -27,6 +27,7 @@ std::mutex lock;
 std::condition_variable wake;
 bool quitting = false;
 unsigned nextId = 0;
+std::wstring badReason;   // 最後に読めなかった画像とその理由
 std::vector<Gpu> gpus;
 std::wstring savedGpu;
 std::atomic<bool> cancel{false};
@@ -190,7 +191,7 @@ void ClearItems() {
 bool IsImage(const std::wstring& name) {
     const size_t dot = name.find_last_of(L'.');
     if (dot == std::wstring::npos) return false;
-    for (const wchar_t* e : {L".png", L".jpg", L".jpeg", L".jpe", L".jfif", L".webp", L".bmp", L".tif", L".tiff", L".gif"})
+    for (const wchar_t* e : {L".png", L".jpg", L".jpeg", L".jpe", L".jfif", L".webp", L".avif", L".bmp", L".tif", L".tiff", L".gif"})
         if (!_wcsicmp(name.c_str() + dot, e)) return true;
     return false;
 }
@@ -200,7 +201,8 @@ void AddFile(const std::wstring& path, const std::wstring& folder, unsigned& bad
     Item item;
     item.job = {path, folder};
     try { item.size = ReadSize(path); }
-    catch (const ImageError&) { ++bad; return; }
+    catch (const ImageError& e) { ++bad; badReason = path.substr(path.find_last_of(L'\\') + 1) + L"：" + e.message; return; }
+    catch (const std::exception&) { ++bad; badReason = L"メモリが足りません"; return; }
     item.id = ++nextId;
     item.status = L"待機";
     items.push_back(item);
@@ -234,6 +236,7 @@ void AddPaths(const std::vector<std::wstring>& paths) {
     if (allFinished) ClearItems();   // 前回分が終わっていれば入れ替える
     SetCursor(LoadCursorW(nullptr, IDC_WAIT));
     unsigned bad = 0;
+    badReason.clear();
     for (std::wstring p : paths) {
         std::vector<wchar_t> full(32768);
         if (GetFullPathNameW(p.c_str(), (DWORD)full.size(), full.data(), nullptr)) p = full.data();
@@ -247,7 +250,7 @@ void AddPaths(const std::vector<std::wstring>& paths) {
     SetCursor(LoadCursorW(nullptr, IDC_ARROW));
     RefreshSizes();
     RefreshControls();
-    Status(std::to_wstring(items.size()) + L" 枚" + (bad ? L"（読めないもの " + std::to_wstring(bad) + L" 件は除外）" : L""));
+    Status(std::to_wstring(items.size()) + L" 枚" + (bad ? L"（読めないもの " + std::to_wstring(bad) + L" 件は除外）" + badReason : L""));
 }
 
 void Post(size_t index, const std::wstring& text, bool finished, bool failed = false, const std::wstring& detail = L"", bool slow = false) {
