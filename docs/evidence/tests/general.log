@@ -1,6 +1,9 @@
 ok   all algorithm/noise/scale plans reach target with an existing model
 ok   long edge landscape
 ok   long edge portrait
+ok   short edge landscape
+ok   short edge portrait
+ok   short edge square
      orientation 1: RGBW
 ok   exif orientation
      orientation 2: GRWB
@@ -39,6 +42,8 @@ ok   real engine x2
 ok   real engine x2
 ok   never overwrites
 ok   waifu2x long edge via 2 passes and downscale
+ok   long edge name unchanged
+ok   waifu2x short edge via 2 passes and downscale, told apart by name
 ok   cugan noise 2 x3 via 2 passes, nested output
 ok   denoise only x1
 ok   jpeg x1.5
@@ -81,6 +86,10 @@ ok   every algorithm on cpu with transparency
 ok   cugan on cpu, tta ignored
      error: \u5143\u753b\u50cf\u304c\u6307\u5b9a\u30b5\u30a4\u30ba\u3088\u308a\u5927\u304d\u3044\u305f\u3081\u51e6\u7406\u3057\u307e\u305b\u3093
 ok   refuses to shrink
+     error: \u5143\u753b\u50cf\u304c\u6307\u5b9a\u30b5\u30a4\u30ba\u3088\u308a\u5927\u304d\u3044\u305f\u3081\u51e6\u7406\u3057\u307e\u305b\u3093
+ok   refuses to shrink by short edge
+     error: \u51fa\u529b\u304c\u5927\u304d\u3059\u304e\u307e\u3059\u3002\u500d\u7387\u304b\u9577\u8fba\u30fb\u77ed\u8fba\u3092\u4e0b\u3052\u3066\u304f\u3060\u3055\u3044
+ok   short edge too large reported before work
 ok   genuinely black input accepted
      error: \u753b\u50cf\u3092\u8aad\u3081\u307e\u305b\u3093\uff1a0x88982F50
 ok   broken input reported
