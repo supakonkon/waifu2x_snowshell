@@ -140,7 +140,7 @@ void RunEngine(const Algorithm& a, bool cpu, const std::wstring& arguments, cons
         if (line.empty()) return;
         if (log) *log += line + "\n";
         if (IsVulkanError(line)) { if (vulkanError.empty()) vulkanError = line; }
-        if (line.back() == '%') percent(FromUtf8(line));
+        if (line.back() == '%') percent(std::to_wstring(atoi(line.c_str())) + L"%");
         else lastLine = line;
         line.clear();
     };
@@ -243,16 +243,11 @@ bool GpuWorks(const Algorithm& a, const Pass& pass, const Gpu& gpu, const std::w
     return true;
 }
 
-const Gpu* FindGpu(const std::vector<Gpu>& gpus, const std::wstring& id, const std::wstring& name) {
-    const Gpu* found = nullptr;
-    for (const Gpu& g : gpus) if (g.name == name && (!found || g.id == id)) found = &g;
-    return found;
-}
-
-// 狭い画面では末尾が切れるので、大事なことから書く。switchedは途中でCPUに切り替えた理由。
+// switchedは途中でCPUに切り替えた理由で、「何が起きたか：エラーの詳細」の形。最小の画面でも切れないよう、詳細は2行目に回す。
 void ReportDevice(const Batch& batch, const std::wstring& switched = L"") {
     if (!batch.device) return;
-    if (!switched.empty()) batch.device(L"CPUに切り替えました（とても遅くなります）。" + switched, true);
+    const size_t colon = switched.find(L'：');
+    if (!switched.empty()) batch.device(switched.substr(0, colon) + L"（とても遅い）\n" + switched.substr(colon + 1), true);
     else if (!batch.gpu.id.empty()) batch.device(batch.gpu.name, false);
     else if (batch.reason.empty()) batch.device(L"CPU", false);
     else batch.device(L"CPU（とても遅い）。" + batch.reason, true);
@@ -323,11 +318,10 @@ Result Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cance
     WorkFolder work;
     status(L"準備中");
     if (!batch.chosen) {
-        if (s.gpu != L"-1") {
+        if (!s.cpu) {
             const auto gpus = ListGpus(a, cancel);
-            const Gpu* gpu = s.gpu.empty() ? PickGpu(gpus) : FindGpu(gpus, s.gpu, s.gpuName);
-            if (gpu) batch.gpu = *gpu;
-            else batch.reason = s.gpu.empty() ? L"使えるGPUが見つかりません" : L"指定したGPUが見つかりません";
+            if (const Gpu* gpu = PickGpu(gpus)) batch.gpu = *gpu;
+            else batch.reason = L"使えるGPUが見つかりません";
         }
         batch.chosen = true;
         ReportDevice(batch);
@@ -375,7 +369,7 @@ Result Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cance
             if (works) result.note = L"この画像はGPUで処理できないため、CPUで処理：" + gpuError;
             else if (batch.detour) result.note = L"GPUが一時的に使えないため、この画像だけCPUで処理：" + gpuError;
             else {
-                result.note = batch.reason = batch.gpu.name + L" が使えなくなり、残りもCPUで処理：" + gpuError;
+                result.note = batch.reason = L"GPUが使えなくなり、残りもCPUで処理：" + gpuError;
                 batch.gpu = {};
             }
             ReportDevice(batch, result.note);

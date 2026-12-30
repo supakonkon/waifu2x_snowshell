@@ -625,7 +625,10 @@ Saved SaveFinal(const std::wstring& in, const std::wstring& out, Size size, Form
     const auto icc = IsWebp(original) ? WebpFile(original).icc : IsAvif(original) ? AvifFile(original).icc() : Profile(f.Get(), Open(f.Get(), original).Get());
     if (format == Format::Smaller) return SaveSmaller(source.Get(), out, icc, cancel);
     Save(f.Get(), source.Get(), out, format, icc, cancel);
-    return {format, L""};
+    WIN32_FILE_ATTRIBUTE_DATA file = {};
+    GetFileAttributesExW(out.c_str(), GetFileExInfoStandard, &file);   // 中止したときはファイルがない
+    const wchar_t* name = format == Format::Webp ? L"WebP " : format == Format::Jpeg ? L"JPEG " : format == Format::Avif ? L"AVIF " : L"PNG ";
+    return {format, name + FileSize((size_t)file.nFileSizeHigh << 32 | file.nFileSizeLow)};
 }
 
 std::vector<BYTE> Thumbnail(const std::wstring& path, unsigned edge, Size& size) {

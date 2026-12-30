@@ -9,16 +9,20 @@
 #include "Upscale.h"
 
 namespace {
-enum { ID_LIST = 100, ID_ALGORITHM, ID_NOISE, ID_TTA, ID_BY_SCALE, ID_SCALE, ID_BY_EDGE, ID_EDGE, ID_FORMAT, ID_START, ID_STOP, ID_CLEAR, ID_PROGRESS, ID_STATUS, ID_GPU, ID_DEVICE, ID_BY_SHORT, ID_SHORT };
+enum { ID_LIST = 100, ID_ALGORITHM, ID_NOISE, ID_TTA, ID_VALUE, ID_FORMAT, ID_START, ID_STOP, ID_CLEAR, ID_PROGRESS, ID_STATUS, ID_DEVICE, ID_COUNT, ID_PROS, ID_CONS, ID_UNIT, ID_NOISE_LABEL, ID_FORMAT_LABEL,
+    ID_HEADING = 200, ID_LINE = 210, ID_BY = 220 };   // 見出し3つ、線3本、指定方法（ByScaleなどを足す）
 const UINT WM_ITEM = WM_APP + 1, WM_FINISHED = WM_APP + 2, WM_THUMBNAIL = WM_APP + 3, WM_GPUS = WM_APP + 4, WM_DEVICE = WM_APP + 5, WM_NOISES = WM_APP + 6;
+const int Panel = 336, TipWidth = 330;   // 設定欄の幅と、強みと弱みの説明の最大幅（96dpi）
 const int Edge = 150, CellW = 176, CellH = 200;   // 96dpiでの縮小画像とマスの大きさ
 
-struct Item { Job job; Size size; std::wstring output, status, detail; bool finished = false, failed = false, slow = false; unsigned id = 0; HBITMAP picture = nullptr; Size pictureSize; };
+struct Item { Job job; Size size; std::wstring output, status, detail; bool scaled = false, finished = false, failed = false, slow = false; unsigned id = 0; HBITMAP picture = nullptr; Size pictureSize; };
 struct Update { size_t index; std::wstring text; bool finished, failed; std::wstring detail; bool slow; };   // slowはGPUのはずがCPUになったもの
 struct Picture { unsigned id; std::vector<BYTE> pixels; Size size; };
 
+const COLORREF Gray = RGB(107, 107, 107), Orange = RGB(176, 88, 0);
+
 HWND window;
-HFONT font;
+HFONT font, headingFont, emptyFont;
 int dpi = 96;
 std::vector<Item> items;
 std::thread worker, painter, prober;
@@ -28,13 +32,17 @@ std::condition_variable wake;
 bool quitting = false;
 unsigned nextId = 0;
 std::wstring badReason;   // 最後に読めなかった画像とその理由
-std::vector<Gpu> gpus;
-std::wstring savedGpu;
+std::wstring gpuName;   // 使う見込みのGPU。空ならCPU
 std::atomic<bool> cancel{false};
 bool running = false, closing = false, probed = false;
 bool warnDevice = false;   // 装置の行を目立たせる
 std::atomic<unsigned> doneOnCpu{0};
 std::wstring ini;
+int sizeBy = ByScale;
+std::wstring values[] = {L"2", L"3840", L"2160"};   // 指定方法ごとの値。画面に出ている分は、切り替えと保存のときに入れる
+ULONGLONG switchedAt = 0;   // 「拡大開始」と「中止」が入れ替わった時刻
+HWND focusBefore;           // 処理中に無効になる欄にあったフォーカス
+HWND lineTip;               // 下の2行の全文
 HWND algorithmTip;   // アルゴリズムの強みと弱み
 int tipShown = -1;
 int noisesFor = -1;   // ノイズ除去の選択肢がどのアルゴリズムのものか
@@ -45,10 +53,21 @@ int Selected(int id) { return (int)SendMessageW(Get(id), CB_GETCURSEL, 0, 0); }
 bool Checked(int id) { return SendMessageW(Get(id), BM_GETCHECK, 0, 0) == BST_CHECKED; }
 void Check(int id, bool on) { SendMessageW(Get(id), BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0); }
 std::wstring Text(int id) { wchar_t s[64] = {}; GetWindowTextW(Get(id), s, 64); return s; }
-void Status(const std::wstring& s) { SetWindowTextW(Get(ID_STATUS), s.c_str()); }
-void ShowDevice(const std::wstring& s, bool warn) {
+// 下の2行の文字。切れるほど長くなるものは、全文をマウスを重ねたときに出す。
+void SetLine(int id, const std::wstring& s, std::wstring full = L"") {
+    SetWindowTextW(Get(id), s.c_str());
+    TTTOOLINFOW tool = {};
+    tool.cbSize = sizeof(tool);
+    tool.hwnd = window;
+    tool.uId = (UINT_PTR)Get(id);
+    tool.lpszText = &full[0];
+    SendMessageW(lineTip, TTM_UPDATETIPTEXTW, 0, (LPARAM)&tool);
+}
+void Status(const std::wstring& s, const std::wstring& full = L"") { SetLine(ID_STATUS, s, full); }
+void ShowDevice(const std::wstring& s, bool warn) {   // 2行目以降は詳細
     warnDevice = warn;
-    SetWindowTextW(Get(ID_DEVICE), s.c_str());
+    const size_t end = s.find(L'\n');
+    SetLine(ID_DEVICE, s.substr(0, end), end == std::wstring::npos ? L"" : s);
     InvalidateRect(Get(ID_DEVICE), nullptr, TRUE);
 }
 std::wstring Describe(Size s) { return std::to_wstring(s.w) + L" × " + std::to_wstring(s.h); }
@@ -61,17 +80,14 @@ HWND Add(const wchar_t* type, const wchar_t* text, DWORD style, int id, DWORD ex
 
 // 開始前に、どの装置で処理するかを示す
 void PreviewDevice() {
-    const int i = Selected(ID_GPU);   // 自動、GPU…、CPUの順
-    const Gpu* gpu = i <= 0 ? PickGpu(gpus) : i <= (int)gpus.size() ? &gpus[i - 1] : nullptr;
-    if (i > (int)gpus.size()) ShowDevice(L"CPUで処理します（とても遅い。TTAは使えません）", false);
-    else if (!probed) ShowDevice(L"使えるGPUを調べています…", false);
-    else if (gpu) ShowDevice(gpu->name + L" で処理します（失敗したらCPUに切り替え）", false);
-    else ShowDevice(L"使えるGPUが見つからないため、CPUで処理します（とても遅い。TTAは使えません）", true);
+    if (!probed) ShowDevice(L"使えるGPUを調べています…", false);
+    else if (!gpuName.empty()) ShowDevice(gpuName, false);
+    else ShowDevice(L"使えるGPUが見つからないため、CPUで処理（とても遅い）\nCPUではTTAは使えません", true);
 }
 
 bool ReadTarget(Target& t) {
-    t.by = Checked(ID_BY_EDGE) ? ByLongEdge : Checked(ID_BY_SHORT) ? ByShortEdge : ByScale;
-    const std::wstring s = Text(t.by == ByLongEdge ? ID_EDGE : t.by == ByShortEdge ? ID_SHORT : ID_SCALE);
+    t.by = sizeBy;
+    const std::wstring s = Text(ID_VALUE);
     wchar_t* end = nullptr;
     t.value = wcstod(s.c_str(), &end);
     if (end == s.c_str() || *end) return false;
@@ -91,17 +107,54 @@ void RefreshSizes() {
         }
         items[i].output = s;
     }
-    InvalidateRect(Get(ID_LIST), nullptr, FALSE);
+    InvalidateRect(Get(ID_LIST), nullptr, TRUE);   // 空の一覧の案内も消す
 }
 
 void RefreshControls() {
-    for (int id : {ID_ALGORITHM, ID_NOISE, ID_TTA, ID_BY_SCALE, ID_BY_EDGE, ID_BY_SHORT, ID_FORMAT, ID_GPU}) EnableWindow(Get(id), !running);
-    EnableWindow(Get(ID_SCALE), !running && Checked(ID_BY_SCALE));
-    EnableWindow(Get(ID_EDGE), !running && Checked(ID_BY_EDGE));
-    EnableWindow(Get(ID_SHORT), !running && Checked(ID_BY_SHORT));
+    const HWND focus = GetFocus();   // 部品を無効にすると失われるので、先に調べる
+    for (int id : {ID_ALGORITHM, ID_NOISE_LABEL, ID_NOISE, ID_TTA, ID_VALUE, ID_UNIT, ID_FORMAT_LABEL, ID_FORMAT}) EnableWindow(Get(id), !running);
+    for (int by : {ByScale, ByLongEdge, ByShortEdge}) EnableWindow(Get(ID_BY + by), !running);
     EnableWindow(Get(ID_START), !running && !items.empty());
     EnableWindow(Get(ID_CLEAR), !running && !items.empty());
     EnableWindow(Get(ID_STOP), running && !cancel);
+    ShowWindow(Get(running ? ID_START : ID_STOP), SW_HIDE);
+    ShowWindow(Get(running ? ID_STOP : ID_START), SW_SHOW);
+    SetWindowTextW(Get(ID_COUNT), items.empty() ? L"" : (std::to_wstring(items.size()) + L" 枚").c_str());
+    // フォーカスがどこにもないと、Escで中止できない。処理中は一覧に預けて、終わったら戻す
+    const bool lost = focus && IsChild(window, focus) && !(IsWindowEnabled(focus) && IsWindowVisible(focus));
+    if (running && lost && !focusBefore) focusBefore = focus;
+    if (lost || (!running && focusBefore && focus == Get(ID_LIST))) SetFocus(!running && focusBefore ? focusBefore : Get(ID_LIST));
+    if (!running) focusBefore = nullptr;
+}
+
+// 進み具合の棒と1行目。拡大と保存を1つずつ数え、失敗した画像は両方済んだものとする。
+void ShowProgress() {
+    size_t scaled = 0, saved = 0, failed = 0;
+    for (const Item& i : items) scaled += i.scaled, saved += i.finished && !i.failed, failed += i.failed;
+    size_t position = failed;
+    for (const Item& i : items) position += i.scaled || i.failed;
+    SendMessageW(Get(ID_PROGRESS), PBM_SETPOS, position + saved, 0);
+    if (cancel) return;   // 「中止しています」を残す
+    const std::wstring all = L" / " + std::to_wstring(items.size());
+    Status(L"拡大 " + std::to_wstring(scaled) + all + L"　保存 " + std::to_wstring(saved) + all + (failed ? L"　失敗 " + std::to_wstring(failed) : L""));
+}
+
+void ShowSummary() {
+    const Algorithm& a = Algorithms()[Selected(ID_ALGORITHM)];
+    SetWindowTextW(Get(ID_PROS), (std::wstring(L"強み：") + (a.shortPros ? a.shortPros : a.pros)).c_str());
+    SetWindowTextW(Get(ID_CONS), (std::wstring(L"弱み：") + (a.shortCons ? a.shortCons : a.cons)).c_str());
+}
+
+// 指定方法に合わせて、単位、候補、前回の値を入れ替える
+void SetSizeBy(int by) {
+    sizeBy = by;
+    for (int i : {ByScale, ByLongEdge, ByShortEdge}) Check(ID_BY + i, i == by);
+    HWND h = Get(ID_VALUE);
+    SendMessageW(h, CB_RESETCONTENT, 0, 0);
+    static const std::vector<const wchar_t*> choices[] = {{L"1.5", L"2", L"3", L"4"}, {L"1920", L"2560", L"3840", L"4096", L"7680"}, {L"1080", L"1440", L"2160", L"2880", L"4320"}};
+    for (const wchar_t* s : choices[by]) SendMessageW(h, CB_ADDSTRING, 0, (LPARAM)s);
+    SetWindowTextW(h, values[by].c_str());
+    SetWindowTextW(Get(ID_UNIT), by == ByScale ? L"倍" : L"px");
 }
 
 void FillNoise(int level) {
@@ -114,6 +167,7 @@ void FillNoise(int level) {
         if (a.noises[i].level == level) choice = (int)i;
     }
     SendMessageW(h, CB_SETCURSEL, choice, 0);
+    ShowSummary();
 }
 
 void HideTip() {
@@ -125,7 +179,7 @@ void HideTip() {
     tipShown = -1;
 }
 
-// アルゴリズムの強みと弱みを、開いた一覧に重ならないようコンボボックスの右（入らなければ左）に出す
+// アルゴリズムの強みと弱みを、設定にも開いた一覧にも重ならないよう、設定欄の左（画像の領域）に出す
 void ShowTip(int algorithm) {
     if (algorithm == tipShown || algorithm < 0 || algorithm >= (int)Algorithms().size()) return;
     const Algorithm& a = Algorithms()[algorithm];
@@ -135,17 +189,18 @@ void ShowTip(int algorithm) {
     tool.hwnd = window;
     tool.lpszText = &text[0];
     SendMessageW(algorithmTip, TTM_UPDATETIPTEXTW, 0, (LPARAM)&tool);
-    const LRESULT size = SendMessageW(algorithmTip, TTM_GETBUBBLESIZE, 0, (LPARAM)&tool);
-    RECT box;
+    RECT box, tip;
     GetWindowRect(Get(ID_ALGORITHM), &box);
     MONITORINFO screen = {};
     screen.cbSize = sizeof(screen);
     GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &screen);
-    int x = box.right + Px(6), y = box.top;
-    if (x + LOWORD(size) > screen.rcWork.right) x = std::max((int)screen.rcWork.left, (int)box.left - Px(6) - LOWORD(size));
-    y = std::max((int)screen.rcWork.top, std::min(y, (int)screen.rcWork.bottom - HIWORD(size)));
-    SendMessageW(algorithmTip, TTM_TRACKPOSITION, 0, MAKELPARAM(x, y));
+    // 大きさは表示してからでないと正しく分からないので、いちばん広い場合の位置に出してから寄せる
+    const int right = box.left - Px(16 + 6);
+    SendMessageW(algorithmTip, TTM_TRACKPOSITION, 0, MAKELPARAM(right - Px(TipWidth + 20), box.top));
     SendMessageW(algorithmTip, TTM_TRACKACTIVATE, TRUE, (LPARAM)&tool);
+    GetWindowRect(algorithmTip, &tip);
+    const int y = std::max((int)screen.rcWork.top, std::min((int)box.top, (int)(screen.rcWork.bottom - (tip.bottom - tip.top))));
+    SendMessageW(algorithmTip, TTM_TRACKPOSITION, 0, MAKELPARAM(right - (tip.right - tip.left), y));
     tipShown = algorithm;
 }
 
@@ -171,12 +226,21 @@ void CreateTip() {
     wchar_t empty[] = L"";
     tool.lpszText = empty;
     SendMessageW(algorithmTip, TTM_ADDTOOLW, 0, (LPARAM)&tool);
-    SendMessageW(algorithmTip, TTM_SETMAXTIPWIDTH, 0, Px(300));
+    SendMessageW(algorithmTip, TTM_SETMAXTIPWIDTH, 0, Px(TipWidth));
     SendMessageW(algorithmTip, WM_SETFONT, (WPARAM)font, FALSE);
     COMBOBOXINFO combo = {};
     combo.cbSize = sizeof(combo);
     SetWindowSubclass(Get(ID_ALGORITHM), WatchMouse, 0, 0);
     if (GetComboBoxInfo(Get(ID_ALGORITHM), &combo)) SetWindowSubclass(combo.hwndList, WatchMouse, 1, 0);
+
+    lineTip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_NOPREFIX, 0, 0, 0, 0, window, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(lineTip, TTM_SETMAXTIPWIDTH, 0, Px(420));
+    SendMessageW(lineTip, WM_SETFONT, (WPARAM)font, FALSE);
+    tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+    for (int id : {ID_STATUS, ID_DEVICE}) {
+        tool.uId = (UINT_PTR)Get(id);
+        SendMessageW(lineTip, TTM_ADDTOOLW, 0, (LPARAM)&tool);
+    }
 }
 
 int NoiseLevel() { return Algorithms()[Selected(ID_ALGORITHM)].noises[Selected(ID_NOISE)].level; }
@@ -251,7 +315,8 @@ void AddPaths(const std::vector<std::wstring>& paths) {
     SetCursor(LoadCursorW(nullptr, IDC_ARROW));
     RefreshSizes();
     RefreshControls();
-    Status(std::to_wstring(items.size()) + L" 枚" + (bad ? L"（読めないもの " + std::to_wstring(bad) + L" 件は除外）" + badReason : L""));
+    const std::wstring excluded = L"読めない " + std::to_wstring(bad) + L" 件を除外" + (badReason.empty() ? L"" : L"：" + badReason);
+    Status(bad ? excluded : L"", bad ? excluded : L"");
 }
 
 void Post(size_t index, const std::wstring& text, bool finished, bool failed = false, const std::wstring& detail = L"", bool slow = false) {
@@ -265,9 +330,6 @@ void Start() {
     s.noise = NoiseLevel();
     s.tta = Checked(ID_TTA);
     s.format = (Format)Selected(ID_FORMAT);
-    const int device = Selected(ID_GPU);   // 自動、GPU…、CPUの順
-    s.gpu = device <= 0 ? L"" : device <= (int)gpus.size() ? gpus[device - 1].id : L"-1";
-    if (device > 0 && device <= (int)gpus.size()) s.gpuName = gpus[device - 1].name;
     if (!ReadTarget(s.target)) {
         MessageBoxW(window, L"倍率は1～16、長辺と短辺は1～65535の整数で指定してください。", L"Snowshell Lite", MB_ICONINFORMATION);
         return;
@@ -280,7 +342,7 @@ void Start() {
     }
     std::vector<Job> jobs;
     for (size_t i = 0; i < items.size(); ++i) {
-        items[i].finished = items[i].failed = items[i].slow = false;
+        items[i].scaled = items[i].finished = items[i].failed = items[i].slow = false;
         items[i].detail.clear();
         items[i].status = L"待機";
         jobs.push_back(items[i].job);
@@ -289,9 +351,10 @@ void Start() {
     cancel = false;
     doneOnCpu = 0;
     running = true;
-    SendMessageW(Get(ID_PROGRESS), PBM_SETRANGE32, 0, (LPARAM)jobs.size());
-    SendMessageW(Get(ID_PROGRESS), PBM_SETPOS, 0, 0);
-    Status(L"処理中");
+    SendMessageW(Get(ID_PROGRESS), PBM_SETRANGE32, 0, (LPARAM)jobs.size() * 2);
+    switchedAt = GetTickCount64();
+    PreviewDevice();
+    ShowProgress();
     RefreshControls();
     worker = std::thread([jobs, s] {
         const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -304,13 +367,14 @@ void Start() {
         for (size_t i = 0; i < jobs.size() && !cancel; ++i) {
             try {
                 std::wstring last;
-                const Result r = Upscale(jobs[i], s, cancel, batch, [&](const std::wstring& t) {
+                const Result r = Upscale(jobs[i], s, cancel, batch, [&](std::wstring t) {
+                    if (t.find(L"再試行 拡大中 ") != std::wstring::npos) t.erase(t.find(L"拡大中 "), 4);   // マスの幅に収める
                     if (t != last) Post(i, last = t, false);
                 });
                 ++done;
                 doneOnCpu += r.cpu;
-                const std::wstring kind = r.saved.empty() ? L"" : L" " + r.saved.substr(0, r.saved.find(L'（'));
-                Post(i, (r.cpu ? L"完了（CPU）" : L"完了（GPU）") + kind, true, false, (r.saved.empty() ? L"" : r.saved + L"\n") + r.device + (r.note.empty() ? L"" : L"\n" + r.note), r.cpu && s.gpu != L"-1");
+                const size_t other = r.saved.find(L'（');   // 小さい方を選んだときの、もう一方
+                Post(i, L"完了 " + r.saved.substr(0, other), true, false, (other == std::wstring::npos ? L"" : r.saved + L"\n") + L"拡大：" + r.device + (r.note.empty() ? L"" : L"\n" + r.note), r.cpu);
             } catch (const Cancelled&) {
                 Post(i, L"中止", false);
             } catch (const ImageError& e) {
@@ -350,19 +414,26 @@ void PaintLoop() {
     if (SUCCEEDED(com)) CoUninitialize();
 }
 
-void FillGpus() {
-    HWND h = Get(ID_GPU);
-    SendMessageW(h, CB_RESETCONTENT, 0, 0);
-    SendMessageW(h, CB_ADDSTRING, 0, (LPARAM)L"自動");
-    for (const Gpu& g : gpus) SendMessageW(h, CB_ADDSTRING, 0, (LPARAM)g.name.c_str());
-    SendMessageW(h, CB_ADDSTRING, 0, (LPARAM)L"CPU（とても遅い）");
-    int choice = savedGpu == L"CPU" ? (int)gpus.size() + 1 : 0;
-    for (size_t i = 0; i < gpus.size(); ++i) if (gpus[i].name == savedGpu) choice = (int)i + 1;
-    SendMessageW(h, CB_SETCURSEL, choice, 0);
+// 空の一覧の案内
+void DrawEmpty(HDC dc) {
+    RECT r;
+    GetClientRect(Get(ID_LIST), &r);
+    SetBkMode(dc, TRANSPARENT);
+    const int middle = r.bottom / 2;
+    RECT line = {0, middle - Px(28), r.right, middle};
+    HGDIOBJ old = SelectObject(dc, emptyFont);
+    SetTextColor(dc, RGB(32, 32, 32));
+    DrawTextW(dc, L"画像かフォルダーをここにドロップ", -1, &line, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    OffsetRect(&line, 0, Px(28));
+    SelectObject(dc, font);
+    SetTextColor(dc, Gray);
+    DrawTextW(dc, L"PNG・JPEG・WebP・AVIF・BMP・TIFF・GIF", -1, &line, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    SelectObject(dc, old);
 }
 
 LRESULT DrawItem(NMLVCUSTOMDRAW* d) {
-    if (d->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+    if (d->nmcd.dwDrawStage == CDDS_PREPAINT) return items.empty() ? CDRF_NOTIFYPOSTPAINT : CDRF_NOTIFYITEMDRAW;
+    if (d->nmcd.dwDrawStage == CDDS_POSTPAINT && items.empty()) DrawEmpty(d->nmcd.hdc);
     if (d->nmcd.dwDrawStage != CDDS_ITEMPREPAINT || d->nmcd.dwItemSpec >= items.size()) return CDRF_DODEFAULT;
     const Item& item = items[d->nmcd.dwItemSpec];
     HWND list = Get(ID_LIST);
@@ -388,7 +459,7 @@ LRESULT DrawItem(NMLVCUSTOMDRAW* d) {
     SetTextColor(dc, RGB(32, 32, 32));
     DrawTextW(dc, (item.output.empty() ? Describe(item.size) : L"→ " + item.output).c_str(), -1, &line, style);
     OffsetRect(&line, 0, Px(18));
-    SetTextColor(dc, item.failed ? RGB(192, 32, 32) : item.slow ? RGB(176, 88, 0) : item.finished ? RGB(16, 124, 16) : item.status == L"待機" ? RGB(120, 120, 120) : RGB(0, 95, 184));
+    SetTextColor(dc, item.failed ? RGB(192, 32, 32) : item.slow ? Orange : item.finished ? RGB(16, 124, 16) : item.status == L"待機" ? Gray : RGB(0, 95, 184));
     DrawTextW(dc, item.status.c_str(), -1, &line, style);
     SelectObject(dc, oldFont);
     return CDRF_SKIPDEFAULT;
@@ -405,16 +476,12 @@ void Load() {
     SendMessageW(Get(ID_ALGORITHM), CB_SETCURSEL, algorithm >= 0 && algorithm < (int)Algorithms().size() ? algorithm : 0, 0);
     FillNoise(number(L"noise", 0));
     Check(ID_TTA, number(L"tta", 0) != 0);
+    values[ByScale] = text(L"scale", L"2");
+    values[ByLongEdge] = text(L"edge", L"3840");
+    values[ByShortEdge] = text(L"short", L"2160");
     const int by = number(L"long_edge", 0);   // 名前は、倍率か長辺かの2択だったころのもの
-    Check(by == ByShortEdge ? ID_BY_SHORT : by ? ID_BY_EDGE : ID_BY_SCALE, true);
-    SetWindowTextW(Get(ID_SCALE), text(L"scale", L"2").c_str());
-    SetWindowTextW(Get(ID_EDGE), text(L"edge", L"3840").c_str());
-    SetWindowTextW(Get(ID_SHORT), text(L"short", L"2160").c_str());
+    SetSizeBy(by == ByShortEdge ? ByShortEdge : by ? ByLongEdge : ByScale);
     SendMessageW(Get(ID_FORMAT), CB_SETCURSEL, std::min(4u, (unsigned)number(L"format", 0)), 0);
-    wchar_t gpu[256];
-    GetPrivateProfileStringW(L"settings", L"gpu", L"", gpu, 256, ini.c_str());
-    savedGpu = gpu;
-    FillGpus();
 }
 
 void SaveSettings() {
@@ -422,15 +489,19 @@ void SaveSettings() {
     put(L"algorithm", std::to_wstring(Selected(ID_ALGORITHM)));
     put(L"noise", std::to_wstring(NoiseLevel()));
     put(L"tta", Checked(ID_TTA) ? L"1" : L"0");
-    put(L"long_edge", std::to_wstring(Checked(ID_BY_SHORT) ? ByShortEdge : Checked(ID_BY_EDGE) ? ByLongEdge : ByScale));
-    put(L"scale", Text(ID_SCALE));
-    put(L"edge", Text(ID_EDGE));
-    put(L"short", Text(ID_SHORT));
+    values[sizeBy] = Text(ID_VALUE);
+    put(L"long_edge", std::to_wstring(sizeBy));
+    put(L"scale", values[ByScale]);
+    put(L"edge", values[ByLongEdge]);
+    put(L"short", values[ByShortEdge]);
     put(L"format", std::to_wstring(Selected(ID_FORMAT)));
-    put(L"gpu", savedGpu);
+    WritePrivateProfileStringW(L"settings", L"gpu", nullptr, ini.c_str());   // 装置を選べたころの設定は使わない
 }
 
 void Create() {
+    // 作る順がTabの順になる
+    Add(L"STATIC", L"", SS_CENTERIMAGE, ID_COUNT);
+    Add(L"BUTTON", L"一覧を空にする", WS_TABSTOP, ID_CLEAR);
     HWND list = Add(WC_LISTVIEWW, L"", LVS_ICON | LVS_AUTOARRANGE | LVS_SHOWSELALWAYS | WS_TABSTOP, ID_LIST, WS_EX_CLIENTEDGE);
     ListView_SetExtendedListViewStyle(list, LVS_EX_DOUBLEBUFFER | LVS_EX_INFOTIP);
     // マスの大きさだけを決める空の画像。中身はDrawItemで描く。
@@ -443,36 +514,39 @@ void Create() {
     ListView_SetImageList(list, cells, LVSIL_NORMAL);
     ListView_SetIconSpacing(list, Px(CellW + 8), Px(CellH + 8));
     const DWORD drop = CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL;
-    Add(L"STATIC", L"アルゴリズム", SS_CENTERIMAGE, 201);
+    const DWORD label = SS_CENTERIMAGE | SS_NOPREFIX, info = label | SS_ENDELLIPSIS;
+    const wchar_t* headings[] = {L"拡大", L"大きさ", L"保存"};
+    for (int i = 0; i < 3; ++i) {
+        SendMessageW(Add(L"STATIC", headings[i], label, ID_HEADING + i), WM_SETFONT, (WPARAM)headingFont, FALSE);
+        Add(L"STATIC", L"", 0, ID_LINE + i);
+    }
     Add(L"COMBOBOX", L"", drop, ID_ALGORITHM);
     for (const Algorithm& a : Algorithms()) SendMessageW(Get(ID_ALGORITHM), CB_ADDSTRING, 0, (LPARAM)a.label);
-    Add(L"STATIC", L"ノイズ除去", SS_CENTERIMAGE, 202);
+    Add(L"STATIC", L"", info, ID_PROS);
+    Add(L"STATIC", L"", info, ID_CONS);
+    Add(L"STATIC", L"ノイズ除去", label, ID_NOISE_LABEL);
     Add(L"COMBOBOX", L"", drop, ID_NOISE);
-    Add(L"STATIC", L"大きさ", SS_CENTERIMAGE, 203);
-    Add(L"BUTTON", L"倍率", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, ID_BY_SCALE);
-    Add(L"BUTTON", L"長辺", BS_AUTORADIOBUTTON, ID_BY_EDGE);
-    Add(L"BUTTON", L"短辺", BS_AUTORADIOBUTTON, ID_BY_SHORT);
-    Add(L"COMBOBOX", L"", CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_TABSTOP | WS_GROUP, ID_SCALE);
-    for (const wchar_t* s : {L"1.5", L"2", L"3", L"4"}) SendMessageW(Get(ID_SCALE), CB_ADDSTRING, 0, (LPARAM)s);
-    Add(L"STATIC", L"倍", SS_CENTERIMAGE, 204);
-    Add(L"COMBOBOX", L"", CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_TABSTOP, ID_EDGE);
-    for (const wchar_t* s : {L"1920", L"2560", L"3840", L"4096", L"7680"}) SendMessageW(Get(ID_EDGE), CB_ADDSTRING, 0, (LPARAM)s);
-    Add(L"STATIC", L"px", SS_CENTERIMAGE, 205);
-    Add(L"COMBOBOX", L"", CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_TABSTOP, ID_SHORT);
-    for (const wchar_t* s : {L"1080", L"1440", L"2160", L"2880", L"4320"}) SendMessageW(Get(ID_SHORT), CB_ADDSTRING, 0, (LPARAM)s);
-    Add(L"STATIC", L"px", SS_CENTERIMAGE, 208);
-    Add(L"STATIC", L"保存形式", SS_CENTERIMAGE, 206);
+    Add(L"BUTTON", L"高品質（TTA・約8倍の時間）", BS_AUTOCHECKBOX | WS_TABSTOP, ID_TTA);
+    Add(L"BUTTON", L"倍率", BS_AUTORADIOBUTTON | BS_PUSHLIKE | WS_GROUP | WS_TABSTOP, ID_BY + ByScale);
+    Add(L"BUTTON", L"長辺", BS_AUTORADIOBUTTON | BS_PUSHLIKE, ID_BY + ByLongEdge);
+    Add(L"BUTTON", L"短辺", BS_AUTORADIOBUTTON | BS_PUSHLIKE, ID_BY + ByShortEdge);
+    Add(L"COMBOBOX", L"", CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_TABSTOP | WS_GROUP, ID_VALUE);
+    Add(L"STATIC", L"", label, ID_UNIT);
+    Add(L"STATIC", L"形式", label, ID_FORMAT_LABEL);
     Add(L"COMBOBOX", L"", drop, ID_FORMAT);
     for (const wchar_t* s : {L"PNG", L"WebP（可逆）", L"JPEG（品質95）", L"AVIF（4:4:4・高画質）", L"AVIFとWebPの小さい方"}) SendMessageW(Get(ID_FORMAT), CB_ADDSTRING, 0, (LPARAM)s);
-    Add(L"STATIC", L"処理装置", SS_CENTERIMAGE, 207);
-    Add(L"COMBOBOX", L"", drop, ID_GPU);
-    Add(L"BUTTON", L"高品質（TTA・約8倍の時間）", BS_AUTOCHECKBOX | WS_TABSTOP, ID_TTA);
+    for (int id : {ID_ALGORITHM, ID_NOISE, ID_VALUE, ID_FORMAT}) {   // 閉じたときの高さを26に揃える
+        RECT r;
+        SendMessageW(Get(id), CB_SETITEMHEIGHT, (WPARAM)-1, Px(18));
+        MoveWindow(Get(id), 0, 0, Px(100), Px(300), FALSE);
+        GetWindowRect(Get(id), &r);   // 枠の太さは環境で違うので、測って差を引く
+        SendMessageW(Get(id), CB_SETITEMHEIGHT, (WPARAM)-1, Px(18) + Px(26) - (r.bottom - r.top));
+    }
     Add(L"BUTTON", L"拡大開始", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_START);
     Add(L"BUTTON", L"中止", WS_TABSTOP, ID_STOP);
-    Add(L"BUTTON", L"一覧を空にする", WS_TABSTOP, ID_CLEAR);
     Add(PROGRESS_CLASSW, L"", 0, ID_PROGRESS);
-    Add(L"STATIC", L"画像かフォルダーをドロップしてください", SS_CENTERIMAGE | SS_ENDELLIPSIS, ID_STATUS);
-    Add(L"STATIC", L"", SS_CENTERIMAGE | SS_ENDELLIPSIS | SS_NOPREFIX, ID_DEVICE);
+    Add(L"STATIC", L"", info | SS_NOTIFY, ID_STATUS);
+    Add(L"STATIC", L"", info | SS_NOTIFY, ID_DEVICE);
     CreateTip();
     Load();
     PreviewDevice();
@@ -480,7 +554,9 @@ void Create() {
     DragAcceptFiles(window, TRUE);
     painter = std::thread(PaintLoop);
     prober = std::thread([] {
-        auto* found = new std::vector<Gpu>(ListGpus());
+        const auto gpus = ListGpus();
+        const Gpu* gpu = PickGpu(gpus);
+        auto* found = new std::wstring(gpu ? gpu->name : L"");
         if (!PostMessageW(window, WM_GPUS, 0, (LPARAM)found)) delete found;
     });
 }
@@ -488,26 +564,43 @@ void Create() {
 void Layout() {
     RECT r;
     GetClientRect(window, &r);
-    const int w = MulDiv(r.right, 96, dpi), h = MulDiv(r.bottom, 96, dpi), top = h - 216;
-    auto place = [](int id, int x, int y, int cx, int cy) { MoveWindow(Get(id), Px(x), Px(y), Px(cx), Px(cy), TRUE); };
-    place(ID_LIST, 12, 12, w - 24, top - 22);
-    place(201, 12, top, 90, 26);       place(ID_ALGORITHM, 104, top, 270, 300);
-    place(202, 392, top, 74, 26);      place(ID_NOISE, 468, top, 170, 300);
-    place(203, 12, top + 36, 90, 26);  place(ID_BY_SCALE, 104, top + 36, 56, 26);
-    place(ID_SCALE, 162, top + 36, 70, 300);   place(204, 238, top + 36, 24, 26);
-    place(ID_BY_EDGE, 278, top + 36, 56, 26);  place(ID_EDGE, 336, top + 36, 84, 300);
-    place(205, 426, top + 36, 24, 26);
-    place(ID_BY_SHORT, 466, top + 36, 56, 26); place(ID_SHORT, 524, top + 36, 84, 300);
-    place(208, 614, top + 36, 24, 26);
-    place(206, 12, top + 72, 90, 26);  place(ID_FORMAT, 104, top + 72, 168, 300);
-    place(207, 278, top + 72, 74, 26);  place(ID_GPU, 354, top + 72, 284, 300);
-    place(ID_TTA, 104, top + 111, 230, 26);
-    place(ID_CLEAR, w - 372, top + 108, 120, 32);
-    place(ID_STOP, w - 244, top + 108, 90, 32);
-    place(ID_START, w - 146, top + 108, 134, 32);
-    place(ID_PROGRESS, 12, top + 150, w - 24, 8);
-    place(ID_STATUS, 12, top + 162, w - 24, 24);
-    place(ID_DEVICE, 12, top + 184, w - 24, 24);
+    const int left = r.right - Px(Panel), bottom = r.bottom;   // 設定欄の左端と、画面の下端
+    auto place = [](int id, int x, int y, int cx, int cy) { MoveWindow(Get(id), x, y, cx, cy, TRUE); };
+    auto set = [&](int id, int x, int y, int cx, int cy) { place(id, left + Px(x), Px(y), Px(cx), Px(cy)); };
+    place(ID_COUNT, Px(16), Px(12), Px(120), Px(28));
+    place(ID_CLEAR, left - Px(16 + 112), Px(12), Px(112), Px(28));
+    place(ID_LIST, Px(16), Px(48), left - Px(32), bottom - Px(48 + 68));
+    place(ID_PROGRESS, Px(16), bottom - Px(56), left - Px(32), Px(4));
+    place(ID_STATUS, Px(16), bottom - Px(46), left - Px(32), Px(18));
+    place(ID_DEVICE, Px(16), bottom - Px(28), left - Px(32), Px(18));
+    if (items.empty()) InvalidateRect(Get(ID_LIST), nullptr, TRUE);   // 中央の案内を描き直す
+
+    place(ID_LINE, left, 0, 1, bottom);
+    set(ID_HEADING, 16, 16, 304, 20);
+    set(ID_ALGORITHM, 16, 44, 304, 300);
+    set(ID_PROS, 16, 74, 304, 18);
+    set(ID_CONS, 16, 92, 304, 18);
+    set(ID_NOISE_LABEL, 16, 120, 88, 26);
+    set(ID_NOISE, 112, 120, 208, 300);
+    set(ID_TTA, 16, 152, 304, 22);
+    set(ID_LINE + 1, 16, 188, 304, 1);
+    set(ID_HEADING + 1, 16, 204, 304, 20);
+    for (int by : {ByScale, ByLongEdge, ByShortEdge}) set(ID_BY + by, 16 + 76 * by, 232, 76, 30);   // 右端の244にMPが入る（#1）
+    set(ID_VALUE, 16, 270, 120, 300);
+    set(ID_UNIT, 144, 270, 40, 26);
+    set(ID_LINE + 2, 16, 312, 304, 1);
+    set(ID_HEADING + 2, 16, 328, 304, 20);
+    set(ID_FORMAT_LABEL, 16, 356, 88, 26);
+    set(ID_FORMAT, 112, 356, 208, 300);
+    // 390から440に「変換する場所」と補足（#6）、448から478に「保存先」（#4）が入る
+    for (int id : {ID_START, ID_STOP}) place(id, left + Px(16), bottom - Px(16 + 40), Px(304), Px(40));
+}
+
+// クライアント領域の大きさ（96dpi）から、枠を含むウィンドウの大きさを求める
+SIZE WindowSize(int w, int h) {
+    RECT r = {0, 0, Px(w), Px(h)};
+    AdjustWindowRectEx(&r, WS_OVERLAPPEDWINDOW, FALSE, 0);
+    return {r.right - r.left, r.bottom - r.top};
 }
 
 LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
@@ -526,13 +619,21 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
     case WM_ACTIVATE:
         if (LOWORD(wp) == WA_INACTIVE) HideTip();
         break;
-    case WM_GETMINMAXINFO:
-        ((MINMAXINFO*)lp)->ptMinTrackSize = {Px(740), Px(502)};
+    case WM_GETMINMAXINFO: {
+        const SIZE least = WindowSize(800, 560);
+        ((MINMAXINFO*)lp)->ptMinTrackSize = {least.cx, least.cy};
         return 0;
-    case WM_CTLCOLORSTATIC:
+    }
+    case DM_GETDEFID:   // Enterで開始する
+        return MAKELRESULT(ID_START, DC_HASDEFID);
+    case WM_CTLCOLORSTATIC: {
+        const int id = GetDlgCtrlID((HWND)lp);
+        if (id >= ID_LINE && id < ID_LINE + 3) return (LRESULT)GetSysColorBrush(COLOR_3DLIGHT);
         SetBkMode((HDC)wp, TRANSPARENT);
-        if (warnDevice && (HWND)lp == Get(ID_DEVICE)) SetTextColor((HDC)wp, RGB(176, 88, 0));
+        if (id == ID_DEVICE) SetTextColor((HDC)wp, warnDevice ? Orange : Gray);
+        if (id == ID_PROS || id == ID_CONS) SetTextColor((HDC)wp, Gray);
         return (LRESULT)GetSysColorBrush(COLOR_BTNFACE);
+    }
     case WM_DROPFILES: {
         HDROP d = (HDROP)wp;
         std::vector<std::wstring> paths;
@@ -555,26 +656,24 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
             // Escなどで一覧を閉じると、選択が変わってもCBN_SELCHANGEが来ないことがある
             if (HIWORD(wp) == CBN_CLOSEUP) PostMessageW(h, WM_NOISES, 0, 0);
             break;
-        case ID_GPU:
-            if (HIWORD(wp) == CBN_SELCHANGE) {
-                const int i = Selected(ID_GPU);
-                savedGpu = i <= 0 ? L"" : i <= (int)gpus.size() ? gpus[i - 1].name : L"CPU";
-                PreviewDevice();
-            }
+        case ID_BY + ByScale: case ID_BY + ByLongEdge: case ID_BY + ByShortEdge:
+            if (LOWORD(wp) == ID_BY + sizeBy) break;
+            values[sizeBy] = Text(ID_VALUE);
+            SetSizeBy(LOWORD(wp) - ID_BY);
+            RefreshSizes();
             break;
-        case ID_BY_SCALE: case ID_BY_EDGE: case ID_BY_SHORT:
-            RefreshControls(); RefreshSizes();
-            break;
-        case ID_SCALE: case ID_EDGE: case ID_SHORT:
+        case ID_VALUE:
             if (HIWORD(wp) == CBN_EDITCHANGE) RefreshSizes();
             // 選択直後はまだ文字列が変わっていないので、後で更新する
             else if (HIWORD(wp) == CBN_SELCHANGE) PostMessageW(h, WM_COMMAND, MAKEWPARAM(LOWORD(wp), CBN_EDITCHANGE), lp);
             break;
-        case ID_START: if (!running && !items.empty()) Start(); break;
-        case ID_STOP: case IDCANCEL:
+        case ID_START: case ID_STOP: case IDCANCEL:
+            // 同じ場所で入れ替わるので、ダブルクリックや入れ替わりぎわのクリックで逆の操作をしない
+            if (LOWORD(wp) != IDCANCEL && GetTickCount64() - switchedAt < GetDoubleClickTime()) break;
+            if (LOWORD(wp) == ID_START) { if (!running && !items.empty()) Start(); break; }
             if (running && !cancel) { cancel = true; Status(L"中止しています"); RefreshControls(); }
             break;
-        case ID_CLEAR: if (!running) { ClearItems(); RefreshControls(); Status(L"画像かフォルダーをドロップしてください"); } break;
+        case ID_CLEAR: if (!running) { ClearItems(); RefreshControls(); Status(L""); } break;
         }
         return 0;
     case WM_NOTIFY: {
@@ -602,15 +701,14 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
     }
     case WM_ITEM: {
         std::unique_ptr<Update> u((Update*)lp);
+        const bool scaled = items[u->index].scaled;
         items[u->index].status = u->text;
+        items[u->index].scaled = scaled || u->text == L"保存中";
         items[u->index].failed = u->failed;
         items[u->index].detail = u->detail;
         items[u->index].slow = u->slow;
-        if (u->failed) Status(u->text);
-        if (u->finished) {
-            items[u->index].finished = true;
-            SendMessageW(Get(ID_PROGRESS), PBM_DELTAPOS, 1, 0);
-        }
+        items[u->index].finished = u->finished;
+        if (u->finished || items[u->index].scaled != scaled) ShowProgress();
         Redraw(u->index);
         return 0;
     }
@@ -633,16 +731,15 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_GPUS: {
-        std::unique_ptr<std::vector<Gpu>> found((std::vector<Gpu>*)lp);
-        gpus = *found;
+        std::unique_ptr<std::wstring> found((std::wstring*)lp);
+        gpuName = *found;
         probed = true;
-        FillGpus();
         if (!running) PreviewDevice();
         return 0;
     }
     case WM_DEVICE: {
         std::unique_ptr<std::wstring> text((std::wstring*)lp);
-        ShowDevice(L"処理装置：" + *text, wp != 0);
+        ShowDevice(*text, wp != 0);
         return 0;
     }
     case WM_NOISES:
@@ -651,6 +748,7 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
     case WM_FINISHED:
         worker.join();
         running = false;
+        switchedAt = GetTickCount64();
         if (closing) { DestroyWindow(h); return 0; }
         Status((cancel ? L"中止：成功 " : L"終了：成功 ") + std::to_wstring(wp) + L" 枚" + (doneOnCpu ? L"（うちCPU " + std::to_wstring(doneOnCpu) + L" 枚）" : L"") + L"、失敗 " + std::to_wstring(lp) + L" 枚");
         RefreshControls();
@@ -680,7 +778,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     HDC dc = GetDC(nullptr);
     dpi = GetDeviceCaps(dc, LOGPIXELSY);
     ReleaseDC(nullptr, dc);
-    font = CreateFontW(-MulDiv(9, dpi, 72), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Yu Gothic UI");
+    auto makeFont = [](double points, int weight) { return CreateFontW(-(int)(points * dpi / 72 + 0.5), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Yu Gothic UI"); };
+    font = makeFont(9, FW_NORMAL);
+    headingFont = makeFont(10.5, FW_BOLD);
+    emptyFont = makeFont(12, FW_NORMAL);
     ini = AppFolder() + L"\\snowshell-lite.ini";
     WNDCLASSW c = {};
     c.lpfnWndProc = Procedure;
@@ -690,8 +791,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     c.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
     c.lpszClassName = L"SnowshellLite";
     RegisterClassW(&c);
-    HWND h = CreateWindowExW(0, c.lpszClassName, L"Snowshell Lite", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
-        Px(820), Px(702), nullptr, nullptr, instance, nullptr);
+    // 下端の開始ボタンが画面の外に出ないよう、作業領域の中央に置く
+    RECT area;
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+    SIZE size = WindowSize(1040, 648);
+    size = {std::min(size.cx, area.right - area.left), std::min(size.cy, area.bottom - area.top)};
+    HWND h = CreateWindowExW(0, c.lpszClassName, L"Snowshell Lite", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        (area.left + area.right - size.cx) / 2, (area.top + area.bottom - size.cy) / 2, size.cx, size.cy, nullptr, nullptr, instance, nullptr);
     if (!h) return 1;
     ShowWindow(h, show);
 

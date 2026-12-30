@@ -2,7 +2,7 @@
 // FAKEGPU_NAMES   "名前=種類;名前=種類"  デバイスの並び順に付ける。種類は 1=内蔵 2=単体 4=CPU
 // FAKEGPU_CONTROL 制御ファイル。1行の "allow N"（以後N回の投入の後、デバイス喪失）、
 //                 "maxalloc N"（Nバイトを超える確保を失敗させる）、"gone"（Vulkanを開始できない）、
-//                 "swap"（Real-CUGANのエンジンだけGPUの並びを逆にする）、"twins"（全部を最後のGPUと同じ名前にする）、
+//                 "swap"（Real-CUGANのエンジンだけGPUの並びを逆にする）、
 //                 "slow"（エンジンのGPU探索を30秒止める）、"ok"
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,11 +40,11 @@ static int in_realcugan(void) {
 
 static void rename_device(VkPhysicalDevice d, VkPhysicalDeviceProperties* p) {
     const char* s = getenv("FAKEGPU_NAMES");
-    const int swap = control("swap", NULL) && in_realcugan(), twins = control("twins", NULL);
+    const int swap = control("swap", NULL) && in_realcugan();
     for (uint32_t i = 0; s && i < deviceCount; ++i) {
         const char *equal = strchr(s, '='), *next = strchr(s, ';');
         if (!equal) return;
-        if (twins ? i + 1 == deviceCount : devices[swap ? deviceCount - 1 - i : i] == d) {
+        if (devices[swap ? deviceCount - 1 - i : i] == d) {
             snprintf(p->deviceName, sizeof p->deviceName, "%.*s", (int)(equal - s), s);
             p->deviceType = (VkPhysicalDeviceType)atoi(equal + 1);
             return;
