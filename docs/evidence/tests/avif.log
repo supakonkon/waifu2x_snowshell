@@ -33,6 +33,8 @@ ok   avif rotation and mirror, exif orientation ignored
 ok   avif rotation and mirror, exif orientation ignored
 ok   avif clean aperture, then rotation
 ok   display p3 without icc gets a profile
+ok   xyz primaries give no broken profile
+ok   xyz primaries give no broken profile
      HDR（PQ・HLG）のAVIFには対応していません
 ok   pq avif refused
      HDR（PQ・HLG）のAVIFには対応していません
@@ -45,11 +47,11 @@ ok   truncated avif refused
 ok   smaller: avif wins on noise, and says so
      AVIF 1KB（WebPは作れません：1辺16383pxまで）
 ok   smaller: keeps the avif when webp is impossible
-     712 ms
+     720 ms
 ok   cancel while encoding returns early and writes nothing
-     739 ms
+     718 ms
 ok   cancel while encoding returns early and writes nothing
-     708 ms
+     730 ms
 ok   cancel while encoding returns early and writes nothing
 ok   next avif works after a discarded one
 ok   cancel while saving
