@@ -1,6 +1,9 @@
 #include "Upscale.h"
+#include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -45,13 +48,6 @@ bool IsVulkanError(const std::string& line) {
     for (const char* p : {"vkQueueSubmit failed ", "vkWaitForFences failed ", "vkAllocateMemory failed "})
         if (line.compare(0, strlen(p), p) == 0) return true;
     return false;
-}
-
-std::wstring FromUtf8(const std::string& s) {
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
-    std::wstring w(n, 0);
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n);
-    return w;
 }
 
 // エンジンのログに出るGPUの一覧。例: [0 NVIDIA GeForce GTX 1050 Ti]  queueC=...
@@ -317,7 +313,8 @@ const Gpu* PickGpu(const std::vector<Gpu>& gpus) {
     return best == gpus.end() || best->kind == GpuKind::Software ? nullptr : &*best;
 }
 
-Result Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cancel, Batch& batch,
+namespace {
+Upscaled Scale(const Job& job, const Settings& s, const std::atomic<bool>& cancel, Batch& batch,
     const std::function<void(const std::wstring&)>& status) {
     const Algorithm& a = Algorithms().at(s.algorithm);
     const Size in = ReadSize(job.input);
@@ -334,7 +331,10 @@ Result Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cance
     if (s.format == Format::Webp && std::max(out.w, out.h) > WebpMaxEdge) throw ImageError{L"WebPは1辺16383pxまでです。PNGを選んでください"};
     if ((s.format == Format::Avif || s.format == Format::Smaller) && (std::max(out.w, out.h) > AvifMaxEdge || (unsigned long long)out.w * out.h > AvifMaxPixels)) throw ImageError{L"AVIFは1辺32768px、約2億6800万画素までです。PNGを選んでください"};
 
-    WorkFolder work;
+    Upscaled done;
+    const auto folder = std::make_shared<WorkFolder>();
+    const WorkFolder& work = *folder;
+    done.folder = folder;
     status(L"準備中");
     if (!batch.chosen) {
         if (!s.cpu) {
@@ -346,7 +346,7 @@ Result Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cance
         ReportDevice(batch);
     } else if (batch.detour) ReportDevice(batch);   // GPUに戻る
     batch.detour = false;
-    Result result;
+    Result& result = done.result;
     result.cpu = batch.gpu.id.empty();
     if (result.cpu) result.note = batch.reason;
     std::wstring current = work.path + L"\\0.png";
@@ -402,19 +402,102 @@ Result Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cance
     if (!result.cpu) batch.misses = 0;
     if (!result.cpu && batch.tileStep) result.note = L"GPUのメモリ不足などのため分割を" + std::to_wstring(Tiles[batch.tileStep]) + L"に縮小";
     if (result.cpu && s.tta) result.note += (result.note.empty() ? L"" : L"。") + std::wstring(L"CPUではTTAなし");
-    status(L"保存中");
+    done.png = current;
+    done.name = work.path.substr(work.path.find_last_of(L'\\') + 1);
+    done.alpha = alpha;
+    return done;
+}
+
+// 縮小、変換、書き出し
+Result Save(const Upscaled& image, const Job& job, const Settings& s, const std::atomic<bool>& cancel, Batch& batch,
+    const std::function<void(const std::wstring&)>& status) {
+    if (cancel) throw Cancelled{};
+    const Algorithm& a = Algorithms().at(s.algorithm);
+    const Size out = TargetSize(ReadSize(job.input), s.target);
+    Result result = image.result;
+    const Format format = s.format == Format::Jpeg && image.alpha ? Format::Png : s.format;   // JPEGは透明を持てない
+    const bool wanted = s.nas && NasCan(format);
+    if (wanted) result.converter = batch.nas.off ? L"PC" : L"NAS";
+    status(wanted ? L"保存中（" + result.converter + L"）" : L"保存中");
     const size_t slash = job.input.find_last_of(L'\\');
     const std::wstring folder = OutputFolder(job, s.place);
     std::wstring name = job.input.substr(slash + 1);
     name = name.substr(0, name.find_last_of(L'.'));
     MakeFolders(folder);
-    const Format format = s.format == Format::Jpeg && alpha ? Format::Png : s.format;   // JPEGは透明を持てない
-    TemporaryFile temporary{folder + L"\\~snowshell-" + work.path.substr(work.path.find_last_of(L'\\') + 16) + L".tmp"};
-    const Saved saved = SaveFinal(current, temporary.path, out, format, job.input, &cancel);
+    TemporaryFile temporary{folder + L"\\~snowshell-" + image.name.substr(15) + L".tmp"};
+    Saved saved;
+    if (wanted && !batch.nas.off) {
+        try { saved = NasSave(batch.nas, image.png, temporary.path, out, format, job.input, cancel); }
+        catch (const NasUnavailable& e) {
+            batch.nas.off = e.rest;
+            batch.nas.detail = e.detail;
+            if (batch.nas.switched) batch.nas.switched(e);
+            result.converter = L"PC";
+            status(L"保存中（PC）");
+        }
+    }
+    if (result.converter == L"PC") result.converterNote = batch.nas.detail;
+    if (result.converter != L"NAS") saved = SaveFinal(image.png, temporary.path, out, format, job.input, &cancel);
     if (cancel) throw Cancelled{};
     result.saved = saved.note;
     const std::wstring label = s.target.by == ByScale ? L"x" + Number(s.target.value) : s.target.by == ByMegapixel ? Number(s.target.value) + L"mp" : (s.target.by == ByShortEdge ? L"short" : L"") + Number(s.target.value) + L"px";
     result.path = Publish(temporary.path, folder + L"\\" + name + L"_" + a.tag + L"_" + label, saved.format == Format::Jpeg ? L".jpg" : saved.format == Format::Webp ? L".webp" : saved.format == Format::Avif ? L".avif" : L".png");
     temporary.path.clear();
     return result;
+}
+}
+
+Result Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cancel, Batch& batch,
+    const std::function<void(const std::wstring&)>& status) {
+    struct CleanUp { Nas& nas; ~CleanUp() { NasCleanUp(nas); } } cleanUp{batch.nas};
+    return Save(Scale(job, s, cancel, batch, status), job, s, cancel, batch, status);
+}
+
+void UpscaleAll(const std::vector<Job>& jobs, const Settings& s, const std::atomic<bool>& cancel, Batch& batch,
+    const std::function<void(size_t, State, const std::wstring&, const Result*)>& report) {
+    std::mutex lock;
+    std::condition_variable changed;
+    std::deque<std::pair<size_t, Upscaled>> waiting;   // 保存待ち。lockで守る
+    bool ended = false;
+    auto attempt = [&](size_t i, const std::function<void(const std::function<void(const std::wstring&)>&)>& work) {
+        try { work([&](const std::wstring& text) { report(i, State::Working, text, nullptr); }); }
+        catch (const Cancelled&) { report(i, State::Stopped, L"", nullptr); }
+        catch (const ImageError& e) { report(i, State::Failed, e.message, nullptr); }
+        catch (const std::exception&) { report(i, State::Failed, L"メモリ不足などの内部エラー", nullptr); }
+    };
+    std::thread saver([&] {
+        const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        for (;;) {
+            std::unique_lock<std::mutex> hold(lock);
+            changed.wait(hold, [&] { return ended || !waiting.empty(); });
+            if (waiting.empty()) break;
+            const auto next = std::move(waiting.front());
+            waiting.pop_front();
+            hold.unlock();
+            changed.notify_all();
+            attempt(next.first, [&](const auto& status) {
+                const Result r = Save(next.second, jobs[next.first], s, cancel, batch, status);
+                report(next.first, State::Done, L"", &r);
+            });
+        }
+        NasCleanUp(batch.nas);
+        if (SUCCEEDED(com)) CoUninitialize();
+    });
+    for (size_t i = 0; i < jobs.size(); ++i) {
+        {   // 途中の画像で作業フォルダーがあふれないよう、2枚たまったら空くまで待つ。中止のときは、すぐ全部はける
+            std::unique_lock<std::mutex> hold(lock);
+            changed.wait(hold, [&] { return waiting.size() < 2; });
+        }
+        if (cancel) break;
+        attempt(i, [&](const auto& status) {
+            Upscaled done = Scale(jobs[i], s, cancel, batch, status);
+            report(i, State::Scaled, L"", nullptr);
+            std::lock_guard<std::mutex> hold(lock);
+            waiting.emplace_back(i, std::move(done));
+        });
+        changed.notify_all();
+    }
+    { std::lock_guard<std::mutex> hold(lock); ended = true; }
+    changed.notify_all();
+    saver.join();
 }

@@ -14,8 +14,11 @@ struct ImageError { std::wstring message; };
 struct Saved { Format format; std::wstring note; };   // 実際の形式。noteは形式とサイズ。Smallerのときは（）の中にもう一方のサイズなど
 
 std::wstring WindowsError(DWORD code);
+std::wstring FromUtf8(const std::string& s);
+std::wstring FileSize(size_t bytes);   // 画面に出す形。例: 3.1MB
 Size ReadSize(const std::wstring& path);   // 向き情報を反映した大きさ
 bool HasAlpha(const std::wstring& path);
+std::vector<BYTE> ReadIcc(const std::wstring& path);   // 出力に引き継ぐ色プロファイル。なければ空
 void Normalize(const std::wstring& in, const std::wstring& png);   // エンジンに渡すPNGを作る
 std::vector<BYTE> ReadPixels(const std::wstring& path, Size& size);   // 32bit BGRA
 void WritePixels(const std::wstring& png, Size size, const std::vector<BYTE>& pixels, bool alpha);

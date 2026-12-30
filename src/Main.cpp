@@ -9,14 +9,14 @@
 #include "Upscale.h"
 
 namespace {
-enum { ID_LIST = 100, ID_ALGORITHM, ID_NOISE, ID_TTA, ID_VALUE, ID_FORMAT, ID_START, ID_STOP, ID_CLEAR, ID_PROGRESS, ID_STATUS, ID_DEVICE, ID_COUNT, ID_PROS, ID_CONS, ID_UNIT, ID_NOISE_LABEL, ID_FORMAT_LABEL, ID_PLACE_LABEL,
-    ID_HEADING = 200, ID_LINE = 210, ID_BY = 220, ID_PLACE = 230 };   // 見出し3つ、線3本、指定方法（ByScaleなどを足す）、保存先2つ（元画像と同じ、A:\\）
-const UINT WM_ITEM = WM_APP + 1, WM_FINISHED = WM_APP + 2, WM_THUMBNAIL = WM_APP + 3, WM_GPUS = WM_APP + 4, WM_DEVICE = WM_APP + 5, WM_NOISES = WM_APP + 6;
+enum { ID_LIST = 100, ID_ALGORITHM, ID_NOISE, ID_TTA, ID_VALUE, ID_FORMAT, ID_START, ID_STOP, ID_CLEAR, ID_PROGRESS, ID_STATUS, ID_DEVICE, ID_COUNT, ID_PROS, ID_CONS, ID_UNIT, ID_NOISE_LABEL, ID_FORMAT_LABEL, ID_CONVERT_LABEL, ID_HINT, ID_PLACE_LABEL,
+    ID_HEADING = 200, ID_LINE = 210, ID_BY = 220, ID_PLACE = 230, ID_CONVERT = 240 };   // 見出し3つ、線3本、指定方法（ByScaleなどを足す）、保存先2つ（元画像と同じ、A:\\）、変換する場所2つ（このPC、NAS）
+const UINT WM_ITEM = WM_APP + 1, WM_FINISHED = WM_APP + 2, WM_THUMBNAIL = WM_APP + 3, WM_GPUS = WM_APP + 4, WM_DEVICE = WM_APP + 5, WM_CHOSEN = WM_APP + 6, WM_NAS = WM_APP + 7;
 const int Panel = 336, TipWidth = 330;   // 設定欄の幅と、強みと弱みの説明の最大幅（96dpi）
 const int Edge = 150, CellW = 176, CellH = 200;   // 96dpiでの縮小画像とマスの大きさ
 
 struct Item { Job job; Size size; std::wstring output, status, detail; bool scaled = false, finished = false, failed = false, slow = false; unsigned id = 0; HBITMAP picture = nullptr; Size pictureSize; };
-struct Update { size_t index; std::wstring text; bool finished, failed; std::wstring detail; bool slow; };   // slowはGPUのはずがCPUになったもの
+struct Update { size_t index; std::wstring text; bool finished, failed; std::wstring detail; bool slow, scaled; };   // slowはGPUのはずがCPUになったもの
 struct Picture { unsigned id; std::vector<BYTE> pixels; Size size; };
 
 const int SizeBys[] = {ByScale, ByLongEdge, ByShortEdge, ByMegapixel};
@@ -36,7 +36,10 @@ std::wstring badReason;   // 最後に読めなかった画像とその理由
 std::wstring gpuName;   // 使う見込みのGPU。空ならCPU
 std::atomic<bool> cancel{false};
 bool running = false, closing = false, probed = false;
+std::wstring deviceText;   // 装置の行。2行目以降は詳細
 bool warnDevice = false;   // 装置の行を目立たせる
+std::unique_ptr<NasUnavailable> nasFailure;   // NASを選んだのにPCで変換した、最後の理由
+bool onNas = false;        // 選んだ変換する場所。PNGとJPEGの間も覚えておく
 std::atomic<unsigned> doneOnCpu{0};
 std::wstring ini;
 int sizeBy = ByScale;
@@ -65,11 +68,22 @@ void SetLine(int id, const std::wstring& s, std::wstring full = L"") {
     SendMessageW(lineTip, TTM_UPDATETIPTEXTW, 0, (LPARAM)&tool);
 }
 void Status(const std::wstring& s, const std::wstring& full = L"") { SetLine(ID_STATUS, s, full); }
-void ShowDevice(const std::wstring& s, bool warn) {   // 2行目以降は詳細
-    warnDevice = warn;
-    const size_t end = s.find(L'\n');
-    SetLine(ID_DEVICE, s.substr(0, end), end == std::wstring::npos ? L"" : s);
+// 使っている装置。NASからPCに切り替えたときは、その理由を先に出す
+void ShowDevice() {
+    const size_t end = deviceText.find(L'\n');
+    std::wstring line = deviceText.substr(0, end), full = end == std::wstring::npos ? L"" : deviceText;
+    if (nasFailure) {
+        const std::wstring reason = nasFailure->shown + (running || cancel ? L"このPCで保存します" : L"このPCで保存しました");
+        full = reason + L"\n" + nasFailure->detail + L"\n" + deviceText;
+        line = reason + (warnDevice ? L"　" + line : L"");
+    }
+    SetLine(ID_DEVICE, line, full);
     InvalidateRect(Get(ID_DEVICE), nullptr, TRUE);
+}
+void ShowDevice(const std::wstring& s, bool warn) {
+    deviceText = s;
+    warnDevice = warn;
+    ShowDevice();
 }
 std::wstring Describe(Size s) { return std::to_wstring(s.w) + L" × " + std::to_wstring(s.h); }
 
@@ -112,9 +126,16 @@ void RefreshSizes() {
     InvalidateRect(Get(ID_LIST), nullptr, TRUE);   // 空の一覧の案内も消す
 }
 
+bool Convertible() { return NasCan((Format)Selected(ID_FORMAT)); }
+
 void RefreshControls() {
     const HWND focus = GetFocus();   // 部品を無効にすると失われるので、先に調べる
-    for (int id : {ID_ALGORITHM, ID_NOISE_LABEL, ID_NOISE, ID_TTA, ID_VALUE, ID_UNIT, ID_FORMAT_LABEL, ID_FORMAT, ID_PLACE_LABEL}) EnableWindow(Get(id), !running);
+    for (int id : {ID_ALGORITHM, ID_NOISE_LABEL, ID_NOISE, ID_TTA, ID_VALUE, ID_UNIT, ID_FORMAT_LABEL, ID_FORMAT, ID_CONVERT_LABEL, ID_PLACE_LABEL}) EnableWindow(Get(id), !running);
+    for (int i : {0, 1}) {   // PNGとJPEGはPCでしか保存しない
+        EnableWindow(Get(ID_CONVERT + i), !running && Convertible());
+        Check(ID_CONVERT + i, i == (onNas && Convertible()));
+    }
+    SetWindowTextW(Get(ID_HINT), Convertible() ? L"使えないときはこのPCで保存" : L"PNGとJPEGはこのPCで保存");
     for (int by : SizeBys) EnableWindow(Get(ID_BY + by), !running);
     for (int i : {0, 1}) EnableWindow(Get(ID_PLACE + i), !running);
     EnableWindow(Get(ID_START), !running && !items.empty());
@@ -322,8 +343,8 @@ void AddPaths(const std::vector<std::wstring>& paths) {
     Status(bad ? excluded : L"", bad ? excluded : L"");
 }
 
-void Post(size_t index, const std::wstring& text, bool finished, bool failed = false, const std::wstring& detail = L"", bool slow = false) {
-    auto* u = new Update{index, text, finished, failed, detail, slow};
+void Post(size_t index, const std::wstring& text, bool finished, bool failed = false, const std::wstring& detail = L"", bool slow = false, bool scaled = false) {
+    auto* u = new Update{index, text, finished, failed, detail, slow, scaled};
     if (!PostMessageW(window, WM_ITEM, 0, (LPARAM)u)) delete u;
 }
 
@@ -333,6 +354,7 @@ void Start() {
     s.noise = NoiseLevel();
     s.tta = Checked(ID_TTA);
     s.format = (Format)Selected(ID_FORMAT);
+    s.nas = onNas && Convertible();
     if (!ReadTarget(s.target)) {
         MessageBoxW(window, L"倍率は1～16、長辺と短辺は1～65535の整数、MPは0.1～256で指定してください。", L"Snowshell Lite", MB_ICONINFORMATION);
         return;
@@ -364,38 +386,49 @@ void Start() {
     running = true;
     SendMessageW(Get(ID_PROGRESS), PBM_SETRANGE32, 0, (LPARAM)jobs.size() * 2);
     switchedAt = GetTickCount64();
+    nasFailure.reset();
     PreviewDevice();
     ShowProgress();
     RefreshControls();
     worker = std::thread([jobs, s] {
         const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        unsigned done = 0, failed = 0;
+        std::atomic<unsigned> done{0}, failed{0};
         Batch batch;
         batch.device = [](const std::wstring& name, bool warn) {
             auto* text = new std::wstring(name);
             if (!PostMessageW(window, WM_DEVICE, warn, (LPARAM)text)) delete text;
         };
-        for (size_t i = 0; i < jobs.size() && !cancel; ++i) {
-            try {
-                std::wstring last;
-                const Result r = Upscale(jobs[i], s, cancel, batch, [&](std::wstring t) {
-                    if (t.find(L"再試行 拡大中 ") != std::wstring::npos) t.erase(t.find(L"拡大中 "), 4);   // マスの幅に収める
-                    if (t != last) Post(i, last = t, false);
-                });
+        batch.nas.switched = [](const NasUnavailable& why) {
+            auto* copy = new NasUnavailable(why);
+            if (!PostMessageW(window, WM_NAS, 0, (LPARAM)copy)) delete copy;
+        };
+        std::vector<std::wstring> last(jobs.size());
+        UpscaleAll(jobs, s, cancel, batch, [&](size_t i, State state, std::wstring t, const Result* r) {
+            switch (state) {
+            case State::Working:
+                if (t.find(L"再試行 拡大中 ") != std::wstring::npos) t.erase(t.find(L"拡大中 "), 4);   // マスの幅に収める
+                if (t != last[i]) Post(i, last[i] = t, false);
+                break;
+            case State::Scaled:
+                Post(i, L"保存待ち", false, false, L"", false, true);
+                break;
+            case State::Done: {
                 ++done;
-                doneOnCpu += r.cpu;
-                const size_t other = r.saved.find(L'（');   // 小さい方を選んだときの、もう一方
-                Post(i, L"完了 " + r.saved.substr(0, other), true, false, (other == std::wstring::npos ? L"" : r.saved + L"\n") + L"拡大：" + r.device + (r.note.empty() ? L"" : L"\n" + r.note), r.cpu);
-            } catch (const Cancelled&) {
-                Post(i, L"中止", false);
-            } catch (const ImageError& e) {
-                ++failed;
-                Post(i, L"失敗：" + e.message, true, true);
-            } catch (const std::exception&) {
-                ++failed;
-                Post(i, L"失敗：メモリ不足などの内部エラー", true, true);
+                doneOnCpu += r->cpu;
+                const size_t other = r->saved.find(L'（');   // 小さい方を選んだときの、もう一方
+                std::wstring detail = (other == std::wstring::npos ? L"" : r->saved + L"\n") + L"拡大：" + r->device + (r->note.empty() ? L"" : L"\n" + r->note);
+                if (!r->converter.empty()) detail += L"\n変換：" + r->converter + (r->converterNote.empty() ? L"" : L"\n" + r->converterNote);
+                Post(i, L"完了 " + r->saved.substr(0, other) + (r->converter.empty() ? L"" : L"（" + r->converter + L"）"), true, false, detail, r->cpu);
+                break;
             }
-        }
+            case State::Failed:
+                ++failed;
+                Post(i, L"失敗：" + t, true, true);
+                break;
+            case State::Stopped:
+                Post(i, L"中止", false);
+            }
+        });
         if (SUCCEEDED(com)) CoUninitialize();
         PostMessageW(window, WM_FINISHED, done, failed);
     });
@@ -497,6 +530,7 @@ void Load() {
     const bool ramDisk = number(L"place", 0) == 1;
     Check(ID_PLACE, !ramDisk);
     Check(ID_PLACE + 1, ramDisk);
+    onNas = number(L"nas", 0) == 1;
 }
 
 void SaveSettings() {
@@ -512,6 +546,7 @@ void SaveSettings() {
     put(L"mp", values[ByMegapixel]);
     put(L"format", std::to_wstring(Selected(ID_FORMAT)));
     put(L"place", Checked(ID_PLACE + 1) ? L"1" : L"0");
+    put(L"nas", onNas ? L"1" : L"0");
     WritePrivateProfileStringW(L"settings", L"gpu", nullptr, ini.c_str());   // 装置を選べたころの設定は使わない
 }
 
@@ -560,6 +595,10 @@ void Create() {
         GetWindowRect(Get(id), &r);   // 枠の太さは環境で違うので、測って差を引く
         SendMessageW(Get(id), CB_SETITEMHEIGHT, (WPARAM)-1, Px(18) + Px(26) - (r.bottom - r.top));
     }
+    Add(L"STATIC", L"変換する場所", label, ID_CONVERT_LABEL);
+    Add(L"BUTTON", L"このPC", BS_AUTORADIOBUTTON | BS_PUSHLIKE | WS_GROUP | WS_TABSTOP, ID_CONVERT);
+    Add(L"BUTTON", L"NAS", BS_AUTORADIOBUTTON | BS_PUSHLIKE, ID_CONVERT + 1);
+    Add(L"STATIC", L"", label, ID_HINT);
     Add(L"STATIC", L"保存先", label, ID_PLACE_LABEL);
     Add(L"BUTTON", L"元画像と同じ", BS_AUTORADIOBUTTON | BS_PUSHLIKE | WS_GROUP | WS_TABSTOP, ID_PLACE);
     Add(L"BUTTON", L"A:\\", BS_AUTORADIOBUTTON | BS_PUSHLIKE, ID_PLACE + 1);
@@ -613,7 +652,9 @@ void Layout() {
     set(ID_HEADING + 2, 16, 328, 304, 20);
     set(ID_FORMAT_LABEL, 16, 356, 88, 26);
     set(ID_FORMAT, 112, 356, 208, 300);
-    // 390から440に「変換する場所」と補足（#6）が入る
+    set(ID_CONVERT_LABEL, 16, 390, 88, 30);
+    for (int i : {0, 1}) set(ID_CONVERT + i, 112 + 104 * i, 390, 104, 30);
+    set(ID_HINT, 112, 422, 208, 18);
     set(ID_PLACE_LABEL, 16, 448, 88, 30);
     for (int i : {0, 1}) set(ID_PLACE + i, 112 + 104 * i, 448, 104, 30);
     for (int id : {ID_START, ID_STOP}) place(id, left + Px(16), bottom - Px(16 + 40), Px(304), Px(40));
@@ -653,8 +694,8 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         const int id = GetDlgCtrlID((HWND)lp);
         if (id >= ID_LINE && id < ID_LINE + 3) return (LRESULT)GetSysColorBrush(COLOR_3DLIGHT);
         SetBkMode((HDC)wp, TRANSPARENT);
-        if (id == ID_DEVICE) SetTextColor((HDC)wp, warnDevice ? Orange : Gray);
-        if (id == ID_PROS || id == ID_CONS) SetTextColor((HDC)wp, Gray);
+        if (id == ID_DEVICE) SetTextColor((HDC)wp, warnDevice || nasFailure ? Orange : Gray);
+        if (id == ID_PROS || id == ID_CONS || id == ID_HINT) SetTextColor((HDC)wp, Gray);
         return (LRESULT)GetSysColorBrush(COLOR_BTNFACE);
     }
     case WM_DROPFILES: {
@@ -677,7 +718,13 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
             if (HIWORD(wp) == CBN_SELCHANGE || HIWORD(wp) == CBN_DROPDOWN) ShowTip(Selected(ID_ALGORITHM));   // キーボードで選ぶときも出す
             if (HIWORD(wp) == CBN_CLOSEUP || HIWORD(wp) == CBN_KILLFOCUS) HideTip();
             // Escなどで一覧を閉じると、選択が変わってもCBN_SELCHANGEが来ないことがある
-            if (HIWORD(wp) == CBN_CLOSEUP) PostMessageW(h, WM_NOISES, 0, 0);
+            if (HIWORD(wp) == CBN_CLOSEUP) PostMessageW(h, WM_CHOSEN, 0, 0);
+            break;
+        case ID_FORMAT:
+            if (HIWORD(wp) == CBN_SELCHANGE || HIWORD(wp) == CBN_CLOSEUP) PostMessageW(h, WM_CHOSEN, 0, 0);
+            break;
+        case ID_CONVERT: case ID_CONVERT + 1:
+            onNas = LOWORD(wp) == ID_CONVERT + 1;
             break;
         case ID_BY + ByScale: case ID_BY + ByLongEdge: case ID_BY + ByShortEdge: case ID_BY + ByMegapixel:
             if (LOWORD(wp) == ID_BY + sizeBy) break;
@@ -731,7 +778,7 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         std::unique_ptr<Update> u((Update*)lp);
         const bool scaled = items[u->index].scaled;
         items[u->index].status = u->text;
-        items[u->index].scaled = scaled || u->text == L"保存中";
+        items[u->index].scaled = scaled || u->scaled;
         items[u->index].failed = u->failed;
         items[u->index].detail = u->detail;
         items[u->index].slow = u->slow;
@@ -770,8 +817,13 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         ShowDevice(*text, wp != 0);
         return 0;
     }
-    case WM_NOISES:
+    case WM_NAS:
+        nasFailure.reset((NasUnavailable*)lp);
+        ShowDevice();
+        return 0;
+    case WM_CHOSEN:
         if (Selected(ID_ALGORITHM) != noisesFor) FillNoise(-99);
+        RefreshControls();
         return 0;
     case WM_FINISHED:
         worker.join();
@@ -779,6 +831,7 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         switchedAt = GetTickCount64();
         if (closing) { DestroyWindow(h); return 0; }
         Status((cancel ? L"中止：成功 " : L"終了：成功 ") + std::to_wstring(wp) + L" 枚" + (doneOnCpu ? L"（うちCPU " + std::to_wstring(doneOnCpu) + L" 枚）" : L"") + L"、失敗 " + std::to_wstring(lp) + L" 枚");
+        ShowDevice();
         RefreshControls();
         FlashWindow(h, TRUE);
         return 0;

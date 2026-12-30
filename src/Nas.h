@@ -1,0 +1,25 @@
+// WebPとAVIFへの変換を、A:\（NASからも見えるRAMディスク）を通してNASの worker-python に頼む。受け渡しの決まりは issue #5。
+#pragma once
+#include <functional>
+#include <string>
+#include <vector>
+#include "Image.h"
+
+struct Cancelled {};
+
+// NASで変換できないので、PCで変換する。shownは画面に出す理由（後に「このPCで保存します」が続く）、detailはその詳細。
+struct NasUnavailable { std::wstring shown, detail; bool rest; };   // restは、残りの画像もPCにすること
+
+// 一括処理の間だけ引き継ぐ状態
+struct Nas {
+    bool off = false;                  // 残りの画像をPCで変換する
+    std::wstring detail;               // そうした理由
+    std::vector<std::wstring> left;    // 取り消したあと、まだ残っているかもしれない依頼のフォルダー
+    unsigned answer = 15000, finish = 300000;   // 返事と完了を待つ時間（ミリ秒）。変えるのはテストだけ
+    std::function<void(const NasUnavailable&)> switched;   // PCに切り替えるたびに呼ぶ
+};
+
+bool NasCan(Format format);   // NASに頼める形式か
+// 引数と戻り値はSaveFinalと同じ。NASを使えなければNasUnavailable、中止はCancelled、保存先の失敗はImageErrorを投げる。
+Saved NasSave(Nas& nas, const std::wstring& in, const std::wstring& out, Size size, Format format, const std::wstring& source, const std::atomic<bool>& cancel);
+void NasCleanUp(Nas& nas);    // 取り消した依頼が消えるのを見届ける。ワーカーが消さなければ自分で消す

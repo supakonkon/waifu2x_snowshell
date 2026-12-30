@@ -1,9 +1,9 @@
 # Snowshell Lite
 
-[waifu2x_snowshell](https://github.com/YukihoAA/waifu2x_snowshell)（MIT、`a204b97`）からの派生。静止画の拡大だけを行うWindows 10/11用GUI。通信はしない。
+[waifu2x_snowshell](https://github.com/YukihoAA/waifu2x_snowshell)（MIT、`a204b97`）からの派生。静止画の拡大だけを行うWindows 10/11用GUI。通信はしない（変換をNASに頼むときも、`A:\` にファイルを置いて受け取るだけ）。
 
 1. 画像かフォルダーをウィンドウへドロップ
-2. 右の設定欄で、上から順に「拡大」（アルゴリズムとノイズ除去）、「大きさ」（倍率、長辺、短辺、MPのどれか）、「保存」（形式と保存先）を選ぶ
+2. 右の設定欄で、上から順に「拡大」（アルゴリズムとノイズ除去）、「大きさ」（倍率、長辺、短辺、MPのどれか）、「保存」（形式、変換する場所、保存先）を選ぶ
 3. 「拡大開始」を押す（Enterでも始まる。途中でやめるときは、同じ場所の「中止」かEsc。一覧から外すときはDelete）
 
 画像は `名前_アルゴリズム_x2.png` の形で保存し（長辺指定は `_3840px`、短辺指定は `_short2160px`、MP指定は `_8mp`）、既存ファイルは上書きしない（同じ名前があれば `_1`、`_2` と番号を足す）。保存先は「元画像と同じ」か `A:\` から選ぶ。
@@ -14,6 +14,8 @@
 | `A:\` | `A:\` の直下 | `A:\フォルダー名_upscaled\` |
 
 フォルダーの中の構造は、どちらでも保つ。保存先は「拡大開始」を押したときに決まるので、画像を入れた後でも変えられる。`A:\` に書き込めないときは、拡大を始めずに理由を出す。
+
+「変換する場所」では、WebPとAVIFへの変換を、このPCとNASのどちらで行うかを選ぶ（[下](#変換する場所)）。
 
 アルゴリズムは waifu2x、Real-CUGAN、Real-ESRGAN、AnimeSharpV4。入力はPNG・JPEG・WebP・AVIF・BMP・TIFF・GIF（先頭の1枚）、出力はPNG・可逆WebP・JPEG・AVIFと、AVIFと可逆WebPの小さい方。
 
@@ -35,11 +37,28 @@
 - 「AVIFとWebPの小さい方」は、上のAVIFと可逆WebPを両方作り、小さい方だけを残す。保存した形式とサイズは（どの形式でも）画像の下に、もう一方のサイズはマウスを重ねたときの説明に出る。片方しか作れなければそれを残す。写真や描き込みの多い絵はAVIF、単純な図はWebPになりやすい。
 - AVIFは同梱の復号器で読み、10bit以上は8bitに落とす。HDR（PQ・HLG）とアニメーションは読めない。
 
+## 変換する場所
+
+拡大と保存は並行して進む。ある画像を保存している間に次の画像を拡大し、保存待ちが2枚たまったら、空くまで拡大を待つ。
+
+WebP（可逆）、AVIF、「小さい方」は、変換をNASに任せられる。PNGとJPEGは、いつもこのPCで保存する。NASを選んでも、拡大、縮小、保存先への書き出しはPCで行うので、元画像と保存先はNASから見えない場所でもよい。
+
+- 必要なもの：PCのRAMディスク `A:\` をNASから読み書きできることと、NASで [`worker-python`](https://github.com/supakonkon/waifu2x_snowshell/issues/5) の1.11以降が動いていること
+- 最終寸法のPNGを `A:\temp\snowshell\<番号>\` に置き、できた画像を受け取ったらフォルダーごと消す。中止や切り替えのときは依頼を取り消し、ワーカーが消す。返事のないワーカーに代わって、アプリが消すこともある
+- 可逆WebPは、どちらで変換しても画素が同じになる。AVIFの設定も同じだが、NASのlibavifとlibaomは版が古く、画質は同等以上で、サイズは多くの絵や写真で1.2〜1.7倍になる。このため「小さい方」で残る形式が、PCと違うことがある（[測定結果](docs/avif.md#nasで変換したとき)）
+- NASが使えないときは、止まらずにこのPCで変換し、左下に理由を橙色で出す。マウスを重ねると詳細も出る。画像の下の「完了」には、変換した場所を（NAS）か（PC）で付ける
+
+| 状況 | このPCで変換する画像 |
+|---|---|
+| `A:\` がない、または書き込めない。依頼から15秒たっても返事がない | その画像と、残りの画像 |
+| NASが変換に失敗した。返事から5分たっても終わらない。画像を受け渡しできない | その画像だけ |
+| 80MPを超える | その画像だけ（NASには頼まない） |
+
 ## 実機確認
 
 ZIPをすべて展開してから `gpu-check.exe` をダブルクリックすると、全アルゴリズムを本体と同じ処理で動かす。GPUは2000×1500、CPUは200×150の画像を使い、GPU名、成否、所要時間、使った装置、切り替えの経過を隣の `gpu-check-result.txt` に書く。
 
-GTX 1050 TiのWindows PCでは、GPUとCPUの全アルゴリズムが成功した（[結果](docs/evidence/kit/gtx1050ti.txt)）。このとき調べたのは上の範囲だけで、新しい画面、AVIF、短辺とMPの指定、`A:\` への保存、途中でGPUを失う場合、複数のGPUは実機で確かめていない。IrfanViewでの表示も未確認。
+GTX 1050 TiのWindows PCでは、GPUとCPUの全アルゴリズムが成功した（[結果](docs/evidence/kit/gtx1050ti.txt)）。このとき調べたのは上の範囲だけで、新しい画面、AVIF、短辺とMPの指定、`A:\` への保存、NASでの変換、途中でGPUを失う場合、複数のGPUは実機で確かめていない。IrfanViewでの表示も未確認。
 
 ## AnimeSharpV4のライセンス
 
@@ -47,7 +66,7 @@ GTX 1050 TiのWindows PCでは、GPUとCPUの全アルゴリズムが成功し�
 
 ## ビルド
 
-[llvm-mingw](https://github.com/mstorsjo/llvm-mingw) の `bin` をPATHに入れて `./build.sh`。CMakeとNinja、NASMも使う。libwebp、ncnn、libavif、libaomはsubmoduleで、初回に自動で取得する。`./build.sh test` で `build/test.exe` も作る。`tests/run.sh` は、GPUあり・なし・途中の故障などをWineで再現して確かめる。`./package.sh <公式配布ZIPのフォルダー> <変換したモデルのフォルダー>` は、ZIPとモデルのSHA-256を照合して下の配置を組み立て、`dist/` にZIPを作る。同梱物のライセンス文も `licenses/` に入れる（[一覧と出所](docs/licenses/README.md)）。
+[llvm-mingw](https://github.com/mstorsjo/llvm-mingw) の `bin` をPATHに入れて `./build.sh`。CMakeとNinja、NASMも使う。libwebp、ncnn、libavif、libaomはsubmoduleで、初回に自動で取得する。`./build.sh test` で `build/test.exe` も作る。`tests/run.sh` は、GPUあり・なし・途中の故障や、NASの返事の有無などをWineで再現して確かめる。項目 `worker` を指定すると、本物の `worker-python` とのやり取りも試せる。`./package.sh <公式配布ZIPのフォルダー> <変換したモデルのフォルダー>` は、ZIPとモデルのSHA-256を照合して下の配置を組み立て、`dist/` にZIPを作る。同梱物のライセンス文も `licenses/` に入れる（[一覧と出所](docs/licenses/README.md)）。
 
 `build/` の `snowshell-lite.exe`、`gpu-check.exe`、`cpu/` を同じ場所に置き、その隣に公式配布物の中身を次のように置く。
 
