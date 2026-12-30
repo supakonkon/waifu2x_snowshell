@@ -9,8 +9,8 @@
 #include "Upscale.h"
 
 namespace {
-enum { ID_LIST = 100, ID_ALGORITHM, ID_NOISE, ID_TTA, ID_VALUE, ID_FORMAT, ID_START, ID_STOP, ID_CLEAR, ID_PROGRESS, ID_STATUS, ID_DEVICE, ID_COUNT, ID_PROS, ID_CONS, ID_UNIT, ID_NOISE_LABEL, ID_FORMAT_LABEL,
-    ID_HEADING = 200, ID_LINE = 210, ID_BY = 220 };   // 見出し3つ、線3本、指定方法（ByScaleなどを足す）
+enum { ID_LIST = 100, ID_ALGORITHM, ID_NOISE, ID_TTA, ID_VALUE, ID_FORMAT, ID_START, ID_STOP, ID_CLEAR, ID_PROGRESS, ID_STATUS, ID_DEVICE, ID_COUNT, ID_PROS, ID_CONS, ID_UNIT, ID_NOISE_LABEL, ID_FORMAT_LABEL, ID_PLACE_LABEL,
+    ID_HEADING = 200, ID_LINE = 210, ID_BY = 220, ID_PLACE = 230 };   // 見出し3つ、線3本、指定方法（ByScaleなどを足す）、保存先2つ（元画像と同じ、A:\\）
 const UINT WM_ITEM = WM_APP + 1, WM_FINISHED = WM_APP + 2, WM_THUMBNAIL = WM_APP + 3, WM_GPUS = WM_APP + 4, WM_DEVICE = WM_APP + 5, WM_NOISES = WM_APP + 6;
 const int Panel = 336, TipWidth = 330;   // 設定欄の幅と、強みと弱みの説明の最大幅（96dpi）
 const int Edge = 150, CellW = 176, CellH = 200;   // 96dpiでの縮小画像とマスの大きさ
@@ -114,8 +114,9 @@ void RefreshSizes() {
 
 void RefreshControls() {
     const HWND focus = GetFocus();   // 部品を無効にすると失われるので、先に調べる
-    for (int id : {ID_ALGORITHM, ID_NOISE_LABEL, ID_NOISE, ID_TTA, ID_VALUE, ID_UNIT, ID_FORMAT_LABEL, ID_FORMAT}) EnableWindow(Get(id), !running);
+    for (int id : {ID_ALGORITHM, ID_NOISE_LABEL, ID_NOISE, ID_TTA, ID_VALUE, ID_UNIT, ID_FORMAT_LABEL, ID_FORMAT, ID_PLACE_LABEL}) EnableWindow(Get(id), !running);
     for (int by : SizeBys) EnableWindow(Get(ID_BY + by), !running);
+    for (int i : {0, 1}) EnableWindow(Get(ID_PLACE + i), !running);
     EnableWindow(Get(ID_START), !running && !items.empty());
     EnableWindow(Get(ID_CLEAR), !running && !items.empty());
     EnableWindow(Get(ID_STOP), running && !cancel);
@@ -281,16 +282,16 @@ void AddFile(const std::wstring& path, const std::wstring& folder, unsigned& bad
     wake.notify_one();
 }
 
-// フォルダーは構造を保って「<名前>_upscaled」に出力する。
-void AddFolder(const std::wstring& path, const std::wstring& output, unsigned& bad) {
+// rootは入れたフォルダー、pathはその中で今見ているフォルダー
+void AddFolder(const std::wstring& path, const std::wstring& root, unsigned& bad) {
     WIN32_FIND_DATAW d;
     HANDLE find = FindFirstFileW((path + L"\\*").c_str(), &d);
     if (find == INVALID_HANDLE_VALUE) { ++bad; return; }
     do {
         const std::wstring name = d.cFileName;
         if (name == L"." || name == L".." || (d.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT && d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
-        if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) AddFolder(path + L"\\" + name, output + L"\\" + name, bad);
-        else if (IsImage(name)) AddFile(path + L"\\" + name, output, bad);
+        if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) AddFolder(path + L"\\" + name, root, bad);
+        else if (IsImage(name)) AddFile(path + L"\\" + name, root, bad);
     } while (FindNextFileW(find, &d));
     FindClose(find);
 }
@@ -312,7 +313,7 @@ void AddPaths(const std::vector<std::wstring>& paths) {
         if (attributes == INVALID_FILE_ATTRIBUTES) ++bad;
         else if (!(attributes & FILE_ATTRIBUTE_DIRECTORY)) AddFile(p, L"", bad);
         else if (p.size() <= 3) ++bad;   // ドライブ全体は対象にしない
-        else AddFolder(p, p + L"_upscaled", bad);
+        else AddFolder(p, p, bad);
     }
     SetCursor(LoadCursorW(nullptr, IDC_ARROW));
     RefreshSizes();
@@ -341,6 +342,14 @@ void Start() {
         if (GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES) continue;
         MessageBoxW(window, (L"エンジンが見つかりません。\n" + exe).c_str(), L"Snowshell Lite", MB_ICONERROR);
         return;
+    }
+    if (Checked(ID_PLACE + 1)) {
+        s.place = L"A:";
+        try { CheckWritable(s.place); }
+        catch (const ImageError& e) {
+            MessageBoxW(window, (e.message + L"\n\n拡大は始めていません。A:\\ を使えるようにするか、保存先を「元画像と同じ」にしてください。").c_str(), L"Snowshell Lite", MB_ICONERROR);
+            return;
+        }
     }
     std::vector<Job> jobs;
     for (size_t i = 0; i < items.size(); ++i) {
@@ -485,6 +494,9 @@ void Load() {
     const int by = number(L"long_edge", 0);   // 名前は、倍率か長辺かの2択だったころのもの
     SetSizeBy(by == ByShortEdge || by == ByMegapixel ? by : by ? ByLongEdge : ByScale);
     SendMessageW(Get(ID_FORMAT), CB_SETCURSEL, std::min(4u, (unsigned)number(L"format", 0)), 0);
+    const bool ramDisk = number(L"place", 0) == 1;
+    Check(ID_PLACE, !ramDisk);
+    Check(ID_PLACE + 1, ramDisk);
 }
 
 void SaveSettings() {
@@ -499,6 +511,7 @@ void SaveSettings() {
     put(L"short", values[ByShortEdge]);
     put(L"mp", values[ByMegapixel]);
     put(L"format", std::to_wstring(Selected(ID_FORMAT)));
+    put(L"place", Checked(ID_PLACE + 1) ? L"1" : L"0");
     WritePrivateProfileStringW(L"settings", L"gpu", nullptr, ini.c_str());   // 装置を選べたころの設定は使わない
 }
 
@@ -547,7 +560,10 @@ void Create() {
         GetWindowRect(Get(id), &r);   // 枠の太さは環境で違うので、測って差を引く
         SendMessageW(Get(id), CB_SETITEMHEIGHT, (WPARAM)-1, Px(18) + Px(26) - (r.bottom - r.top));
     }
-    Add(L"BUTTON", L"拡大開始", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_START);
+    Add(L"STATIC", L"保存先", label, ID_PLACE_LABEL);
+    Add(L"BUTTON", L"元画像と同じ", BS_AUTORADIOBUTTON | BS_PUSHLIKE | WS_GROUP | WS_TABSTOP, ID_PLACE);
+    Add(L"BUTTON", L"A:\\", BS_AUTORADIOBUTTON | BS_PUSHLIKE, ID_PLACE + 1);
+    Add(L"BUTTON", L"拡大開始", BS_DEFPUSHBUTTON | WS_TABSTOP | WS_GROUP, ID_START);
     Add(L"BUTTON", L"中止", WS_TABSTOP, ID_STOP);
     Add(PROGRESS_CLASSW, L"", 0, ID_PROGRESS);
     Add(L"STATIC", L"", info | SS_NOTIFY, ID_STATUS);
@@ -597,7 +613,9 @@ void Layout() {
     set(ID_HEADING + 2, 16, 328, 304, 20);
     set(ID_FORMAT_LABEL, 16, 356, 88, 26);
     set(ID_FORMAT, 112, 356, 208, 300);
-    // 390から440に「変換する場所」と補足（#6）、448から478に「保存先」（#4）が入る
+    // 390から440に「変換する場所」と補足（#6）が入る
+    set(ID_PLACE_LABEL, 16, 448, 88, 30);
+    for (int i : {0, 1}) set(ID_PLACE + i, 112 + 104 * i, 448, 104, 30);
     for (int id : {ID_START, ID_STOP}) place(id, left + Px(16), bottom - Px(16 + 40), Px(304), Px(40));
 }
 

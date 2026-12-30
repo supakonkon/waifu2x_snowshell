@@ -357,14 +357,49 @@ void Avif(const std::wstring& dir) {
         DeleteFileW(out.c_str());
         step = [&](const std::wstring& t) { if (t == L"保存中") CloseHandle(CreateThread(nullptr, 0, [](void* c) -> DWORD { Sleep(150); *(std::atomic<bool>*)c = true; return 0; }, &cancel, 0, nullptr)); };
         s = {}; s.noise = 0; s.format = Format::Smaller; s.target = {false, 1};
-        const std::wstring small = dir + L"\\small.png";
+        CreateDirectoryW((dir + L"\\stopped").c_str(), nullptr);
+        const std::wstring small = dir + L"\\stopped\\small.png";
         WritePixels(small, {900, 700}, std::vector<BYTE>(px.begin(), px.begin() + 900 * 700 * 4), false);
         Expect(run(small, s, dir + L"\\stopped") == L"cancelled", "cancel while saving");
         step = nullptr; cancel = false;
-        Expect(RemoveDirectoryW((dir + L"\\stopped").c_str()), "cancelled save leaves nothing behind");
+        Expect(RemoveDirectoryW((dir + L"\\stopped_upscaled").c_str()), "cancelled save leaves nothing behind");
         s.target = {false, 2.01};
         Expect(run(wide, s) == L"!" && Has(saved, L"AVIFは1辺32768px"), "avif size limit reported before work");
     }
+}
+
+// 保存先。A:\は、tests/run.shがdir\aに割り当てる。wantedは割り当ててあるか。
+void Place(const std::wstring& dir, bool wanted) {
+    const std::wstring a = dir + L"\\a", one = dir + L"\\one", two = dir + L"\\two", set = dir + L"\\写真 1";
+    if (Exists(L"A:\\") != wanted) { Expect(false, "A: is not as tests/run.sh sets it up"); return; }
+    for (const auto& f : {one, two, set, set + L"\\中", set + L"\\中\\奥"}) CreateDirectoryW(f.c_str(), nullptr);
+    for (const auto& f : {one + L"\\絵.png", two + L"\\絵.png", set + L"\\上.png", set + L"\\中\\奥\\下.png"}) Make(f, 64, 48, false);
+    std::atomic<bool> cancel{false};
+    std::wstring error;
+    auto writable = [&] { try { CheckWritable(L"A:"); return true; } catch (const ImageError& e) { Print(error = e.message); return false; } };
+    auto run = [&](const Job& job, const wchar_t* place) {
+        Settings s; s.place = place; s.algorithm = 7;
+        Batch batch;
+        try { const std::wstring p = Upscale(job, s, cancel, batch, [](const std::wstring&) {}).path; Print(p.find(dir) ? p : L"..." + p.substr(dir.size())); return ReadSize(p) == Size{128, 96} && Corners(p) == "RGBW" ? p : L"broken"; }
+        catch (const ImageError& e) { Print(e.message); return std::wstring(L"!"); }
+    };
+    const Job single{one + L"\\絵.png", L""}, other{two + L"\\絵.png", L""}, top{set + L"\\上.png", set}, deep{set + L"\\中\\奥\\下.png", set};
+    const std::wstring tail = L"_esrgan-fast_x2";
+    if (!wanted) {
+        Expect(!writable() && Has(error, L"A:\\ に書き込めません"), "no A: drive is noticed before the work starts");
+        Expect(run(single, L"A:") == L"!", "no A: drive: reported, not saved elsewhere");
+        return;
+    }
+    Expect(writable(), "A: is writable");
+    { WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW(L"A:\\~snowshell*", &d); Expect(h == INVALID_HANDLE_VALUE, "the check leaves nothing on A:"); if (h != INVALID_HANDLE_VALUE) FindClose(h); }
+    Expect(run(single, L"") == one + L"\\絵" + tail + L".png", "single image, next to the original");
+    Expect(run(top, L"") == set + L"_upscaled\\上" + tail + L".png" && run(deep, L"") == set + L"_upscaled\\中\\奥\\下" + tail + L".png", "folder, next to the original folder");
+    // 同じJobのまま保存先だけを変える
+    Expect(run(single, L"A:") == L"A:\\絵" + tail + L".png" && Exists(a + L"\\絵" + tail + L".png"), "single image to the root of A:");
+    Expect(run(top, L"A:") == L"A:\\写真 1_upscaled\\上" + tail + L".png" && run(deep, L"A:") == L"A:\\写真 1_upscaled\\中\\奥\\下" + tail + L".png" && Exists(a + L"\\写真 1_upscaled\\中\\奥\\下" + tail + L".png"), "folder to A:, structure kept");
+    Expect(run(other, L"A:") == L"A:\\絵" + tail + L"_1.png" && Exists(L"A:\\絵" + tail + L".png"), "same name from another folder: both kept on A:");
+    Make(L"A:\\直下.png", 64, 48, false);
+    Expect(run({L"A:\\直下.png", L""}, L"") == L"A:\\直下" + tail + L".png", "image in the root of a drive, saved next to it");
 }
 
 int wmain(int argc, wchar_t** argv) {
@@ -373,6 +408,7 @@ int wmain(int argc, wchar_t** argv) {
     const std::wstring dir = argv[1];
     if (argc > 2) {
         if (std::wstring(argv[2]) == L"avif") Avif(dir);
+        else if (std::wstring(argv[2]) == L"place" || std::wstring(argv[2]) == L"noplace") Place(dir, argv[2][0] == L'p');
         else Devices(dir, argv[2], argc > 3 ? argv[3] : L"");
         printf("%d failure(s)\n", failures);
         return failures != 0;
@@ -461,8 +497,11 @@ int wmain(int argc, wchar_t** argv) {
     r = run(jp, s);
     Expect(r != L"!" && ReadSize(r) == Size{374, 280} && ReadSize(r) == TargetSize({64, 48}, s.target) && Corners(r) == "RGBW" && Ends(r, L"_waifu2x_0.1mp.png"), "waifu2x megapixels: planned size and name");
     s.algorithm = 3; s.noise = 2; s.target = {false, 3}; seen.clear();
-    r = run(jp, s, dir + L"\\out\\深い\\階層");
-    Expect(r != L"!" && ReadSize(r) == Size{192, 144} && seen.find(L"2/2") != std::wstring::npos, "cugan noise 2 x3 via 2 passes, nested output");
+    const std::wstring set = dir + L"\\set 100%";
+    for (const wchar_t* sub : {L"", L"\\深い", L"\\深い\\階層"}) CreateDirectoryW((set + sub).c_str(), nullptr);
+    Make(set + L"\\深い\\階層\\絵.png", 64, 48, false);
+    r = run(set + L"\\深い\\階層\\絵.png", s, set);
+    Expect(r == set + L"_upscaled\\深い\\階層\\絵_cugan_x3.png" && ReadSize(r) == Size{192, 144} && seen.find(L"2/2") != std::wstring::npos, "cugan noise 2 x3 via 2 passes, nested output");
     s = {}; s.noise = 1; s.target = {false, 1};
     r = run(jp, s);
     Expect(r != L"!" && ReadSize(r) == Size{64, 48}, "denoise only x1");
