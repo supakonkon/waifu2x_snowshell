@@ -1,6 +1,7 @@
      device=CPU note=この画像はGPUで処理できないため、CPUで処理：GPU処理に失敗：vkAllocateMemory failed -1
      status 準備中|拡大中 |GPUを確認中|分割128で再試行 拡大中 |GPUを確認中|分割64で再試行 拡大中 |GPUを確認中|CPU 拡大中 |保存中|
-     shown NVIDIA GeForce GTX 1050 Ti|!CPUに切り替えました（とても遅くなります）。この画像はGPUで処理できないため、CPUで処理：GPU処理に失敗：vkAllocateMemory failed -1|
+     shown NVIDIA GeForce GTX 1050 Ti|!この画像はGPUで処理できないため、CPUで処理（とても遅い）
+GPU処理に失敗：vkAllocateMemory failed -1|
 ok   image-specific failure goes to cpu
 ok   gpu is not written off, cpu and its reason are shown
      device=NVIDIA GeForce GTX 1050 Ti note=

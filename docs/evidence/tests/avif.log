@@ -1,4 +1,4 @@
-ok   avif output
+ok   avif output, and says its size
      farthest 2
 ok   avif output is close to png output, transparency identical
 ok   avif input to avif output
@@ -7,7 +7,7 @@ ok   avif thumbnail
 ok   smaller: extension and description agree
      WebP 1KB（AVIFは1KB）
 ok   smaller: lossless webp wins on flat colours, and says so
-ok   avif output
+ok   avif output, and says its size
      farthest 2
 ok   avif output is close to png output, transparency identical
 ok   avif input to avif output
@@ -47,11 +47,11 @@ ok   truncated avif refused
 ok   smaller: avif wins on noise, and says so
      AVIF 1KB（WebPは作れません：1辺16383pxまで）
 ok   smaller: keeps the avif when webp is impossible
-     720 ms
+     723 ms
 ok   cancel while encoding returns early and writes nothing
-     718 ms
+     755 ms
 ok   cancel while encoding returns early and writes nothing
-     730 ms
+     739 ms
 ok   cancel while encoding returns early and writes nothing
 ok   next avif works after a discarded one
 ok   cancel while saving

@@ -1,6 +1,6 @@
 avif: exit 0 ok 43 FAIL 0
-general: exit 0 ok 78 FAIL 0
-gpu: exit 0 ok 30 FAIL 0
+general: exit 0 ok 77 FAIL 0
+gpu: exit 0 ok 24 FAIL 0
 nodll: exit 0 ok 23 FAIL 0
 none: exit 0 ok 23 FAIL 0
 software: exit 0 ok 23 FAIL 0

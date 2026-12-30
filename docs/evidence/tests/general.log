@@ -66,7 +66,6 @@ ok   esrgan x2 with transparency
      error: WebP\u306f1\u8fba16383px\u307e\u3067\u3067\u3059\u3002PNG\u3092\u9078\u3093\u3067\u304f\u3060\u3055\u3044
 ok   webp size limit reported before work
      gpu 0: NVIDIA GeForce GTX 1050 Ti
-ok   explicit gpu
 ok   gpu listed
 ok   every algorithm on cpu
 ok   every algorithm on cpu with transparency
