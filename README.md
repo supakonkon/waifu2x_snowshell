@@ -37,7 +37,7 @@ GTX 1050 TiのWindows PCでは、GPUとCPUの全アルゴリズムが成功し�
 
 ## ビルド
 
-[llvm-mingw](https://github.com/mstorsjo/llvm-mingw) の `bin` をPATHに入れて `./build.sh`。CMakeとNinja、NASMも使う。libwebp、ncnn、libavif、libaomはsubmoduleで、初回に自動で取得する。`./build.sh test` で `build/test.exe` も作る。`tests/run.sh` は、GPUあり・なし・途中の故障などをWineで再現して確かめる。`./package.sh <公式配布ZIPのフォルダー> <変換したモデルのフォルダー>` は、ZIPとモデルのSHA-256を照合して下の配置を組み立て、`dist/` にZIPを作る。
+[llvm-mingw](https://github.com/mstorsjo/llvm-mingw) の `bin` をPATHに入れて `./build.sh`。CMakeとNinja、NASMも使う。libwebp、ncnn、libavif、libaomはsubmoduleで、初回に自動で取得する。`./build.sh test` で `build/test.exe` も作る。`tests/run.sh` は、GPUあり・なし・途中の故障などをWineで再現して確かめる。`./package.sh <公式配布ZIPのフォルダー> <変換したモデルのフォルダー>` は、ZIPとモデルのSHA-256を照合して下の配置を組み立て、`dist/` にZIPを作る。同梱物のライセンス文も `licenses/` に入れる（[一覧と出所](docs/licenses/README.md)）。
 
 `build/` の `snowshell-lite.exe`、`gpu-check.exe`、`cpu/` を同じ場所に置き、その隣に公式配布物の中身を次のように置く。
 
