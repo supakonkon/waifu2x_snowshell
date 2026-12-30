@@ -53,6 +53,6 @@ RCANは各層で画像全体の平均を使うため、タイルごとに平均�
 | waifu2x cunet 分割128 | 0.49 | 0.22 | 0.26 |
 | Real-CUGAN se 分割128 | 0.74 | 0.20 | 0.23 |
 
-画像: [継ぎ目](evidence/animesharpv4/seams.png)、[変換前後](evidence/animesharpv4/conversion.png)、[透明ありのGPUとCPU](evidence/animesharpv4/alpha.png)
+画像: [継ぎ目](evidence/animesharpv4/seams.png)
 
 なくすには、タイルを重ねて混ぜ合わせるか、統計をタイル間で揃えるエンジンの自作が要る。ONNX RuntimeとDirectMLに替えても、4GBのVRAMでは分割が必要で同じことが起きる。
