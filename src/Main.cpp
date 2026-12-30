@@ -695,6 +695,11 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
                     items.erase(items.begin() + i);
                     ListView_DeleteItem(n->hwndFrom, i);
                 }
+            if (items.empty()) {   // 「一覧を空にする」と同じ状態にして、案内を出す
+                ClearItems();
+                Status(L"");
+                InvalidateRect(n->hwndFrom, nullptr, TRUE);
+            }
             RefreshControls();
         }
         return 0;
