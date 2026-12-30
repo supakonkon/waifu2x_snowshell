@@ -72,7 +72,8 @@ struct Target { int by = ByScale; double value = 2.0; };
 
 inline Size TargetSize(Size in, Target t) {
     const double f = t.by == ByScale ? t.value : t.value / (t.by == ByLongEdge ? std::max(in.w, in.h) : std::min(in.w, in.h));
-    auto edge = [f](unsigned v) { return (unsigned)std::max(1.0, std::floor(v * f + 0.5)); };
+    // 極端に細長いと32bitを超えるので上限で止める。この大きさはUpscale()が断る
+    auto edge = [f](unsigned v) { return (unsigned)std::min(4294967295.0, std::max(1.0, std::floor(v * f + 0.5))); };
     return {edge(in.w), edge(in.h)};
 }
 

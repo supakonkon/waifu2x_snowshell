@@ -154,6 +154,7 @@ std::vector<BYTE> ProfileFromCicp(avifColorPrimaries primaries, avifTransferChar
     avifColorPrimariesGetValues(primaries, p);   // 知らない番号と未指定はsRGBと同じ値が返る
     avifColorPrimariesGetValues(AVIF_COLOR_PRIMARIES_SRGB, srgb);
     if (!gamma && !memcmp(p, srgb, sizeof(p))) return {};
+    for (int c = 0; c < 4; ++c) if (p[c * 2 + 1] <= 0) return {};   // XYZ（10番）は原色のyが0で、下の計算ができない
     using Row = double[3];
     // 原色と白色点のXYZを、ICCの基準のD50にBradford変換で合わせてから、原色の強さを求める
     static const double bradford[3][3] = {{0.8951, 0.2664, -0.1614}, {-0.7502, 1.7135, 0.0367}, {0.0389, -0.0685, 1.0296}};

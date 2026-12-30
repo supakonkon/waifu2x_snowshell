@@ -334,6 +334,12 @@ void Avif(const std::wstring& dir) {
         SaveFinal(p, p + L".webp", {64, 48}, Format::Webp, p);
         FILE* f = _wfopen((p + L".webp").c_str(), L"rb"); std::string d(200000, 0); d.resize(fread(&d[0], 1, d.size(), f)); fclose(f);
         Expect(d.find("ICCP") != std::string::npos && d.find("mntrRGB XYZ ") != std::string::npos, "display p3 without icc gets a profile");
+        for (int transfer : {13, 8}) {   // XYZ（10番）は原色のyが0
+            o = {}; o.primaries = 10; o.transfer = transfer; MakeAvif(p, 64, 48, o);
+            SaveFinal(p, p + L".webp", {64, 48}, Format::Webp, p);
+            f = _wfopen((p + L".webp").c_str(), L"rb"); d.assign(200000, 0); d.resize(fread(&d[0], 1, d.size(), f)); fclose(f);
+            Expect(d.find("WEBP") == 8 && d.find("ICCP") == std::string::npos && Corners(p + L".webp") == "RGBW", "xyz primaries give no broken profile");
+        }
         o = {}; o.transfer = 16; MakeAvif(p, 64, 48, o); Expect(refused(L"HDR"), "pq avif refused");
         o = {}; o.transfer = 18; MakeAvif(p, 64, 48, o); Expect(refused(L"HDR"), "hlg avif refused");
         o = {}; o.frames = 3; MakeAvif(p, 64, 48, o); Expect(refused(L"アニメーション"), "animated avif refused");
@@ -410,6 +416,7 @@ int wmain(int argc, wchar_t** argv) {
     Expect(TargetSize({1000, 333}, {ByShortEdge, 2160}) == Size{6486, 2160}, "short edge landscape");
     Expect(TargetSize({333, 1000}, {ByShortEdge, 2160}) == Size{2160, 6486}, "short edge portrait");
     Expect(TargetSize({700, 700}, {ByShortEdge, 1080}) == Size{1080, 1080}, "short edge square");
+    Expect(TargetSize({100000, 1}, {ByShortEdge, 65535}) == Size{4294967295u, 65535} && TargetSize({1, 100000}, {ByShortEdge, 65535}) == Size{65535, 4294967295u}, "size beyond 32 bits stops at the limit");
 
     const char* expect[] = {"", "RGBW", "GRWB", "WBGR", "BWRG", "RBGW", "BRWG", "WGBR", "GWRB"};
     for (int o = 1; o <= 8; ++o) {
@@ -422,14 +429,20 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     std::atomic<bool> cancel{false};
-    std::wstring seen;
+    std::wstring seen, error;
     Batch batch;
     auto run = [&](const std::wstring& in, Settings s, const std::wstring& folder = L"") {
         batch = {};
         try { return Upscale({in, folder}, s, cancel, batch, [&](const std::wstring& t) { seen += t + L"|"; }).path; }
-        catch (const ImageError& e) { printf("     error: "); for (wchar_t c : e.message) c < 128 ? printf("%c", (char)c) : printf("\\u%04x", c); puts(""); return std::wstring(L"!"); }
+        catch (const ImageError& e) { error = e.message; printf("     error: "); for (wchar_t c : e.message) c < 128 ? printf("%c", (char)c) : printf("\\u%04x", c); puts(""); return std::wstring(L"!"); }
         catch (const Cancelled&) { return std::wstring(L"cancelled"); }
     };
+    for (UINT w : {100000, 65538}) {   // 65538は、32bitで折り返すと65534になり、元より小さく見える
+        const std::wstring thin = dir + L"\\thin.png";
+        Make(thin, w, 1, false);
+        Settings s; s.target = {ByShortEdge, 65535};
+        Expect(run(thin, s) == L"!" && Has(error, L"出力が大きすぎます"), "output beyond 32 bits refused as too large");
+    }
     const std::wstring jp = dir + L"\\日本語 100% & ^テスト.v1.png";
     Make(jp, 64, 48, false);
     for (size_t i = 0; i < A.size(); ++i) {
