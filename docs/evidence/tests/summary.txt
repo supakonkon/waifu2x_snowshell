@@ -1,6 +1,8 @@
 general: exit 0 ok 84 FAIL 0
 avif: exit 0 ok 43 FAIL 0
 place: exit 0 ok 10 FAIL 0
+nas: exit 0 ok 26 FAIL 0
+worker: exit 0 ok 12 FAIL 0
 gpu: exit 0 ok 24 FAIL 0
 software: exit 0 ok 23 FAIL 0
 none: exit 0 ok 23 FAIL 0

@@ -1,0 +1,49 @@
+     alpha 0, icc 0
+     1: WebP 101KB [] 
+     1: WebP 101KB [NAS] 
+ok   worker: webp has the same pixels and profile as on the pc
+     1: AVIF 67KB [] 
+     1: AVIF 112KB [NAS] 
+     pc  10bit yuv1 range1 cicp1/13/6 alpha0 icc0
+     nas 10bit yuv1 range1 cicp1/13/6 alpha0 icc0
+     farthest from the original pixels: pc 4, nas 2
+ok   worker: avif is 10 bit 4:4:4 like on the pc
+     1: WebP 101KB（AVIFは112KB） [NAS] 
+ok   worker: smaller keeps the smaller one, nothing left in the inbox
+     alpha 1, icc 0
+     1: WebP 83KB [] 
+     1: WebP 83KB [NAS] 
+ok   worker: webp has the same pixels and profile as on the pc
+     1: AVIF 51KB [] 
+     1: AVIF 89KB [NAS] 
+     pc  10bit yuv1 range1 cicp1/13/6 alpha1 icc0
+     nas 10bit yuv1 range1 cicp1/13/6 alpha1 icc0
+     farthest from the original pixels: pc 3, nas 2
+ok   worker: avif is 10 bit 4:4:4 like on the pc
+     1: WebP 83KB（AVIFは89KB） [NAS] 
+ok   worker: smaller keeps the smaller one, nothing left in the inbox
+     alpha 0, icc 1
+     1: WebP 104KB [] 
+     1: WebP 104KB [NAS] 
+ok   worker: webp has the same pixels and profile as on the pc
+     1: AVIF 69KB [] 
+     1: AVIF 115KB [NAS] 
+     pc  10bit yuv1 range1 cicp2/2/6 alpha0 icc2488
+     nas 10bit yuv1 range1 cicp2/2/6 alpha0 icc2488
+     farthest from the original pixels: pc 4, nas 2
+ok   worker: avif is 10 bit 4:4:4 like on the pc
+     1: WebP 104KB（AVIFは115KB） [NAS] 
+ok   worker: smaller keeps the smaller one, nothing left in the inbox
+     alpha 1, icc 1
+     1: WebP 86KB [] 
+     1: WebP 86KB [NAS] 
+ok   worker: webp has the same pixels and profile as on the pc
+     1: AVIF 53KB [] 
+     1: AVIF 91KB [NAS] 
+     pc  10bit yuv1 range1 cicp2/2/6 alpha1 icc2488
+     nas 10bit yuv1 range1 cicp2/2/6 alpha1 icc2488
+     farthest from the original pixels: pc 3, nas 2
+ok   worker: avif is 10 bit 4:4:4 like on the pc
+     1: WebP 86KB（AVIFは91KB） [NAS] 
+ok   worker: smaller keeps the smaller one, nothing left in the inbox
+0 failure(s)

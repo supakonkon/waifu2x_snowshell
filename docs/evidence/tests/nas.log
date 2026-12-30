@@ -1,0 +1,85 @@
+     A:\ が使えないため、 / A:\ が見つかりません。残りの画像もNASに頼みません。次に開始したときに、また試します。
+     1: AVIF 47KB（WebPは70KB） [PC] A:\ が見つかりません。残りの画像もNASに頼みません。次に開始したときに、また試します。
+     2: AVIF 47KB（WebPは70KB） [PC] A:\ が見つかりません。残りの画像もNASに頼みません。次に開始したときに、また試します。
+     3: AVIF 47KB（WebPは70KB） [PC] A:\ が見つかりません。残りの画像もNASに頼みません。次に開始したときに、また試します。
+ok   no A: drive: everything is converted on the pc
+ok   no A: drive: the reason is given once, and with every image
+0 failure(s)
+     1: WebP 70KB [] 
+     2: WebP 70KB [] 
+ok   pc chosen: A: is not touched
+     1: WebP 70KB [NAS] 
+     2: WebP 70KB [NAS] 
+ok   nas: webp received, same pixels as on the pc, nothing left
+ok   nas: shown while saving
+     1: AVIF 47KB [NAS] 
+ok   nas: avif
+     1: AVIF 47KB（WebPは4.0MB） [NAS] 
+ok   nas: smaller, with the size of the other
+     1: AVIF 47KB（WebPは作れません：試験） [NAS] 
+ok   nas: smaller, only one could be made
+     1: PNG 88KB [] 
+     1: JPEG 7KB [] 
+ok   png and jpeg never go to the nas
+     NASで変換できなかった画像は、 / NASからの知らせ：変換できません "test"
+     1: AVIF 47KB [PC] NASからの知らせ：変換できません "test"
+     2: AVIF 47KB [NAS] 
+ok   failed: only this image goes to the pc
+ok   failed: the nas's reason is shown
+     NASで変換できなかった画像は、 / NASが作った画像を読めません
+     1: AVIF 47KB [PC] NASが作った画像を読めません
+     2: AVIF 47KB [NAS] 
+ok   unreadable output: only this image goes to the pc
+     NASで変換できなかった画像は、 / NASが作った画像の大きさが、知らせと違います
+     1: AVIF 47KB [PC] NASが作った画像の大きさが、知らせと違います
+     2: AVIF 47KB [NAS] 
+ok   wrong size in status.json: only this image goes to the pc
+     5分たっても終わらない画像は、 / NASでの変換が5分たっても終わらないので、取り消しました。
+     1: WebP 70KB [PC] NASでの変換が5分たっても終わらないので、取り消しました。
+     2: WebP 70KB [NAS] 
+     2435 ms
+ok   running for too long: only this image goes to the pc
+     5分たっても終わらない画像は、 / NASでの変換が5分たっても終わらないので、取り消しました。
+     1: WebP 70KB [PC] NASでの変換が5分たっても終わらないので、取り消しました。
+     2: WebP 70KB [NAS] 
+     2329 ms
+ok   queued for too long: only this image goes to the pc
+     NASが応答しないため、 / 依頼から15秒たっても、NASのworker-pythonから返事がありません。残りの画像もNASに頼みません。次に開始したときに、また試します。
+     1: WebP 70KB [PC] 依頼から15秒たっても、NASのworker-pythonから返事がありません。残りの画像もNASに頼みません。次に開始したときに、また試します。
+     2: WebP 70KB [PC] 依頼から15秒たっても、NASのworker-pythonから返事がありません。残りの画像もNASに頼みません。次に開始したときに、また試します。
+     3: WebP 70KB [PC] 依頼から15秒たっても、NASのworker-pythonから返事がありません。残りの画像もNASに頼みません。次に開始したときに、また試します。
+     1753 ms
+ok   no answer: this image and the rest go to the pc, the request is withdrawn
+     NASが応答しないため、 / 依頼から15秒たっても、NASのworker-pythonから返事がありません。残りの画像もNASに頼みません。次に開始したときに、また試します。
+     1: WebP 70KB [PC] 依頼から15秒たっても、NASのworker-pythonから返事がありません。残りの画像もNASに頼みません。次に開始したときに、また試します。
+     2: WebP 70KB [PC] 依頼から15秒たっても、NASのworker-pythonから返事がありません。残りの画像もNASに頼みません。次に開始したときに、また試します。
+     3: WebP 70KB [PC] 依頼から15秒たっても、NASのworker-pythonから返事がありません。残りの画像もNASに頼みません。次に開始したときに、また試します。
+     1722 ms
+ok   a status for another id is no answer
+     80MPを超える画像は、 / この画像は80.01MPです。NASで変換できるのは80MPまでです。
+ok   more than 80 megapixels: refused before the request
+     NASが応答しないため、 / 依頼から15秒たっても、NASのworker-pythonから返事がありません。残りの画像もNASに頼みません。次に開始したときに、また試します。
+ok   exactly 80 megapixels is asked for
+     1: WebP 70KB [NAS] 
+     2: WebP 70KB [NAS] 
+     3: WebP 70KB [NAS] 
+     4: WebP 70KB [NAS] 
+     1: scaling 680 scaled 3279 saving 3281 done 10011 ms
+     2: scaling 3297 scaled 5812 saving 10016 done 10290 ms
+     3: scaling 5831 scaled 8347 saving 10292 done 10805 ms
+     4: scaling 10041 scaled 12607 saving 12608 done 12873 ms
+ok   the next images are scaled while one is being converted
+ok   scaling waits while two images are waiting to be saved
+     472 ms
+ok   cancel: the nas is told, nothing is left in either place
+ok   cancel before any answer: the request is withdrawn
+     5分たっても終わらない画像は、 / NASでの変換が5分たっても終わらないので、取り消しました。
+     1: WebP 70KB [PC] NASでの変換が5分たっても終わらないので、取り消しました。
+ok   a nas that dies halfway: the request is removed all the same
+ok   every request followed the protocol
+     A:\ が使えないため、 / A:\ が見つかりません。残りの画像もNASに頼みません。次に開始したときに、また試します。
+     1: WebP 70KB [PC] A:\ が見つかりません。残りの画像もNASに頼みません。次に開始したときに、また試します。
+     2: WebP 70KB [PC] A:\ が見つかりません。残りの画像もNASに頼みません。次に開始したときに、また試します。
+     3: WebP 70KB [PC] A:\ が見つかりません。残りの画像もNASに頼みません。次に開始したときに、また試します。
+ok   A: vanishes halfway: this image and the rest go to the pc
+0 failure(s)

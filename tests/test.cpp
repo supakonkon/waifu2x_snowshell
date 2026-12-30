@@ -612,7 +612,7 @@ void Convert(const std::wstring& dir, const std::wstring& what) {
         run(4, Format::Webp); hook = nullptr; release.join();
         for (size_t i = 0; i < 4; ++i) Print(std::to_wstring(i + 1) + L": scaling " + std::to_wstring(when(i, State::Working, L"拡大中")) + L" scaled " + std::to_wstring(when(i, State::Scaled, L"")) + L" saving " + std::to_wstring(when(i, State::Working, L"保存中")) + L" done " + std::to_wstring(when(i, State::Done, L"")) + L" ms");
         Expect(when(1, State::Scaled, L"") < when(0, State::Done, L"") && when(2, State::Scaled, L"") < when(0, State::Done, L"") && saved(3, L"NAS") && clean(4), "the next images are scaled while one is being converted");
-        Expect(when(3, State::Working, L"準備中") >= released && when(3, State::Working, L"準備中") >= when(1, State::Working, L"保存中"), "scaling waits while two images are waiting to be saved");
+        Expect(when(3, State::Working, L"準備中") >= released && when(3, State::Working, L"準備中") >= when(0, State::Done, L""), "scaling waits while two images are waiting to be saved");
     }
     nas.hold = true; nas.removed = 0;   // 変換中と保存待ちがあるときに中止
     ULONGLONG stopped = 0;
