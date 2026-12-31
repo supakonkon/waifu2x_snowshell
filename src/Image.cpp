@@ -679,3 +679,61 @@ bool IsBlack(const std::wstring& path, int threshold) {
     }
     return true;
 }
+
+namespace {
+// 一辺rの四角で平均する。端は端の画素が続くものとする
+void Blur(std::vector<float>& v, Size size, int r) {
+    const int w = (int)size.w, h = (int)size.h, a = r / 2, b = r - 1 - a;
+    std::vector<float> line(std::max(w, h));
+    auto run = [&](float* p, int n, size_t step) {
+        for (int i = 0; i < n; ++i) line[i] = p[i * step];
+        auto at = [&](int i) { return line[std::min(n - 1, std::max(0, i))]; };
+        double sum = 0;
+        for (int i = -a; i <= b; ++i) sum += at(i);
+        for (int i = 0; i < n; ++i) {
+            p[i * step] = (float)(sum / r);
+            sum += at(i + b + 1) - at(i - a);
+        }
+    };
+    for (int y = 0; y < h; ++y) run(&v[(size_t)y * w], w, 1);
+    for (int x = 0; x < w; ++x) run(&v[x], h, w);
+}
+}
+
+void CutOut(const std::wstring& path, const std::wstring& maskPath, const std::wstring& png) {
+    Size size, other;
+    auto pixels = ReadPixels(path, size);
+    const std::wstring scaled = png + L".mask.png";
+    SaveFinal(maskPath, scaled, size, Format::Png, maskPath);
+    const auto mask = ReadPixels(scaled, other);
+    DeleteFileW(scaled.c_str());
+    const size_t count = (size_t)size.w * size.h;
+    if (!(other == size) || mask.size() != pixels.size()) throw ImageError{L"マスクの大きさが合いません"};
+    std::vector<float> alpha(count);
+    for (size_t i = 0; i < count; ++i) alpha[i] = mask[i * 4] / 255.f;
+    // 前景の色の推定（Blur-Fusion。BiRefNetの配布元と同じ方法と大きさ）。広い範囲で見当を付け、狭い範囲で直す
+    const int edge = (int)std::max(size.w, size.h);
+    std::vector<float> front(count), back(count), blurred, f, b;
+    for (int c = 0; c < 3; ++c) {
+        for (size_t i = 0; i < count; ++i) front[i] = back[i] = pixels[i * 4 + c] / 255.f;
+        for (const int r : {std::max(3, edge * 90 / 1024), std::max(3, edge * 6 / 1024)}) {
+            blurred = alpha;
+            Blur(blurred, size, r);
+            f.resize(count), b.resize(count);
+            for (size_t i = 0; i < count; ++i) f[i] = front[i] * alpha[i], b[i] = back[i] * (1 - alpha[i]);
+            Blur(f, size, r);
+            Blur(b, size, r);
+            for (size_t i = 0; i < count; ++i) {
+                f[i] /= blurred[i] + 1e-5f;
+                back[i] = b[i] / (1 - blurred[i] + 1e-5f);
+                front[i] = std::min(1.f, std::max(0.f, f[i] + alpha[i] * (pixels[i * 4 + c] / 255.f - alpha[i] * f[i] - (1 - alpha[i]) * back[i])));
+            }
+        }
+        for (size_t i = 0; i < count; ++i) if (mask[i * 4] != 255) pixels[i * 4 + c] = (BYTE)(front[i] * 255 + .5f);
+    }
+    for (size_t i = 0; i < count; ++i) {
+        pixels[i * 4 + 3] = (BYTE)(pixels[i * 4 + 3] * mask[i * 4] / 255);
+        if (!pixels[i * 4 + 3]) pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = 0;   // 見えない色を残さない
+    }
+    WritePixels(png, size, pixels, true);
+}

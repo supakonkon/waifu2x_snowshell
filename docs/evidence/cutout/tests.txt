@@ -1,0 +1,27 @@
+== このPC（Wine。使えるGPUがないため、すべてCPU）
+ok   絵_cut-toonout.webp 22秒 透明47% WebP 238KB 装置=CPU 使えるGPUが見つかりません
+ok   絵_cut-birefnet.webp 24秒 透明47% WebP 229KB 装置=CPU 使えるGPUが見つかりません
+ok   絵_cut-birefnet-lite.webp 7秒 透明47% WebP 229KB 装置=CPU 使えるGPUが見つかりません
+ok   絵_cut-rmbg2.webp 23秒 透明47% WebP 230KB 装置=CPU 使えるGPUが見つかりません
+ok   絵_cut-ben3.webp 12秒 透明49% WebP 225KB 装置=CPU 使えるGPUが見つかりません
+ok   絵_cut-birefnet-lite_4.png 8秒 透明47% PNG 368KB 装置=CPU このモデルをGPUで動かせないため、CPUで処理：エンジンが異常終了（1）：Initializing backend... Error: Failed to initialize backend, no suitable device available
+ok   絵_cut-birefnet-lite_5.png 8秒 透明47% PNG 368KB 装置=CPU このモデルをGPUで動かせないため、CPUで処理：エンジンが異常終了（1）：Initializing backend... Error: Failed to initialize backend, no suitable device available
+ok   残りもCPUで処理する
+ok   絵_cut-ben3.png 11秒 透明49% PNG 363KB 装置=CPU このモデルをGPUで動かせないため、CPUで処理：エンジンが異常終了（1）：DirectMLからGPUが見えません
+ok   絵_cut-ben3_1.png 11秒 透明49% PNG 363KB 装置=CPU このモデルをGPUで動かせないため、CPUで処理：エンジンが異常終了（1）：DirectMLからGPUが見えません
+ok   残りもCPUで処理する
+0 failure(s)
+
+== NAS（worker-python 1.12のworker.pyを、CPU 5個分に絞って動かしたもの）
+ok   photo_cut-toonout.png 20秒 透明29% PNG 562KB 装置=NASのCPU 
+ok   photo_cut-birefnet.png 21秒 透明26% PNG 556KB 装置=NASのCPU 
+ok   photo_cut-birefnet-lite.png 8秒 透明26% PNG 555KB 装置=NASのCPU 
+ok   photo_cut-rmbg2.png 20秒 透明26% PNG 563KB 装置=NASのCPU 
+ok   photo_cut-ben3.png 12秒 透明28% PNG 542KB 装置=NASのCPU 
+ok   PCのGPUには触らない
+0 failure(s)
+
+== 途中で中止
+ok   中止した
+ok   依頼のフォルダーが残らない
+0 failure(s)

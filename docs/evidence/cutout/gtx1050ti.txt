@@ -1,0 +1,55 @@
+﻿開始 2026-12-31 23:39:17
+GPU NVIDIA GeForce GTX 1050 Ti, 581.57, 4096 MiB, 2659 MiB
+失敗 BiRefNet-ToonOut-F16-1-illust 全体5.9秒 VRAM 2662→最大3904MB 終了コード1
+    - device: Vulkan0 - NVIDIA GeForce GTX 1050 Ti
+    - inference image size: 1024x1024
+    - flash attention: on
+    Error: vk::Device::waitForFences: ErrorDeviceLost
+    ggml_vulkan: Found 1 Vulkan devices:
+    ggml_vulkan: 0 = NVIDIA GeForce GTX 1050 Ti (NVIDIA) | uma: 0 | fp16: 0 | bf16: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: none
+失敗 BiRefNet-ToonOut-F16-2-group 全体13.1秒 VRAM 1137→最大3982MB 終了コード-1073740791
+    ggml_vulkan: Found 1 Vulkan devices:
+    ggml_vulkan: 0 = NVIDIA GeForce GTX 1050 Ti (NVIDIA) | uma: 0 | fp16: 0 | bf16: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: none
+失敗 BiRefNet-ToonOut-F16-3-photo 全体1.5秒 VRAM 1242→最大3932MB 終了コード1
+    - device: Vulkan0 - NVIDIA GeForce GTX 1050 Ti
+    - inference image size: 1024x1024
+    - flash attention: on
+    Error: vk::Queue::submit: ErrorDeviceLost
+    ggml_vulkan: Found 1 Vulkan devices:
+    ggml_vulkan: 0 = NVIDIA GeForce GTX 1050 Ti (NVIDIA) | uma: 0 | fp16: 0 | bf16: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: none
+失敗 BiRefNet-ToonOut-F16-4-illust 全体1.5秒 VRAM 730→最大3710MB 終了コード1
+    - device: Vulkan0 - NVIDIA GeForce GTX 1050 Ti
+    - inference image size: 1024x1024
+    - flash attention: on
+    Error: vk::Queue::submit: ErrorDeviceLost
+    ggml_vulkan: Found 1 Vulkan devices:
+    ggml_vulkan: 0 = NVIDIA GeForce GTX 1050 Ti (NVIDIA) | uma: 0 | fp16: 0 | bf16: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: none
+成功 BiRefNet-lite-F16-1-illust 全体3.5秒 VRAM 730→最大2527MB 終了コード0
+    - device: Vulkan0 - NVIDIA GeForce GTX 1050 Ti
+    - inference image size: 1024x1024
+    - flash attention: on
+    Running inference... complete (2620.8 ms)
+    ggml_vulkan: Found 1 Vulkan devices:
+    ggml_vulkan: 0 = NVIDIA GeForce GTX 1050 Ti (NVIDIA) | uma: 0 | fp16: 0 | bf16: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: none
+成功 BiRefNet-lite-F16-2-group 全体4.0秒 VRAM 1185→最大2678MB 終了コード0
+    - device: Vulkan0 - NVIDIA GeForce GTX 1050 Ti
+    - inference image size: 1024x1024
+    - flash attention: on
+    Running inference... complete (1517.4 ms)
+    ggml_vulkan: Found 1 Vulkan devices:
+    ggml_vulkan: 0 = NVIDIA GeForce GTX 1050 Ti (NVIDIA) | uma: 0 | fp16: 0 | bf16: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: none
+成功 BiRefNet-lite-F16-3-photo 全体2.6秒 VRAM 1156→最大2710MB 終了コード0
+    - device: Vulkan0 - NVIDIA GeForce GTX 1050 Ti
+    - inference image size: 1024x1024
+    - flash attention: on
+    Running inference... complete (1515.7 ms)
+    ggml_vulkan: Found 1 Vulkan devices:
+    ggml_vulkan: 0 = NVIDIA GeForce GTX 1050 Ti (NVIDIA) | uma: 0 | fp16: 0 | bf16: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: none
+成功 BiRefNet-lite-F16-4-illust 全体2.5秒 VRAM 1234→最大2736MB 終了コード0
+    - device: Vulkan0 - NVIDIA GeForce GTX 1050 Ti
+    - inference image size: 1024x1024
+    - flash attention: on
+    Running inference... complete (1516.0 ms)
+    ggml_vulkan: Found 1 Vulkan devices:
+    ggml_vulkan: 0 = NVIDIA GeForce GTX 1050 Ti (NVIDIA) | uma: 0 | fp16: 0 | bf16: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: none
+終了 失敗 4

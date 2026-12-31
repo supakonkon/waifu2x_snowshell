@@ -101,10 +101,9 @@ std::vector<Gpu> QueryVulkan() {
     return found;
 }
 
-void RunEngine(const Algorithm& a, bool cpu, const std::wstring& arguments, const std::atomic<bool>& cancel,
+void RunEngine(const std::wstring& exe, const std::wstring& arguments, const std::atomic<bool>& cancel,
     const std::function<void(const std::wstring&)>& percent, std::string* log = nullptr) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);   // vulkan-1.dllがない、エンジンが落ちたなどでWindowsのダイアログを出さない
-    const std::wstring exe = EnginePath(a, cpu);
     const std::wstring folder = exe.substr(0, exe.find_last_of(L'\\'));
     SECURITY_ATTRIBUTES inherit = {sizeof(inherit), nullptr, TRUE};
     Handle read, write, nul, process, job;
@@ -166,11 +165,11 @@ void RunEngine(const Algorithm& a, bool cpu, const std::wstring& arguments, cons
     if (code) throw ImageError{L"エンジンが異常終了（" + std::to_wstring((int)code) + L"）：" + FromUtf8(lastLine)};
 }
 
-// 保存する場所。フォルダーごと入れた画像は「<名前>_upscaled」に、中の構造を保って置く。
-std::wstring OutputFolder(const Job& job, const std::wstring& place) {
+// 保存する場所。フォルダーごと入れた画像は「<名前>_upscaled」（透過は「<名前>_cutout」）に、中の構造を保って置く。
+std::wstring OutputFolder(const Job& job, const std::wstring& place, bool cutout) {
     const std::wstring own = job.input.substr(0, job.input.find_last_of(L'\\'));
     if (job.folder.empty()) return place.empty() ? own : place;
-    return (place.empty() ? job.folder : place + job.folder.substr(job.folder.find_last_of(L'\\'))) + L"_upscaled" + own.substr(job.folder.size());
+    return (place.empty() ? job.folder : place + job.folder.substr(job.folder.find_last_of(L'\\'))) + (cutout ? L"_cutout" : L"_upscaled") + own.substr(job.folder.size());
 }
 
 void MakeFolders(const std::wstring& path) {
@@ -219,7 +218,7 @@ void RunPass(const Algorithm& a, const Pass& pass, const std::wstring& gpu, int 
     if (cpu && !a.esrgan()) arguments += L" -j 1:" + std::to_wstring(std::max(1u, std::thread::hardware_concurrency())) + L":1";
     if (!cpu && tta) arguments += L" -x";
     DeleteFileW(out.c_str());
-    RunEngine(a, cpu, arguments, cancel, percent);
+    RunEngine(EnginePath(a, cpu), arguments, cancel, percent);
     if (!(ReadSize(out) == size)) throw ImageError{L"エンジンの出力サイズが不正です"};
     if (separate) {
         const std::wstring scaled = out + L".alpha.png";
@@ -278,6 +277,9 @@ std::wstring EnginePath(const Algorithm& a, bool cpu) {
     return AppFolder() + (cpu ? L"\\cpu\\" : L"\\engines\\" + std::wstring(a.engine) + L"\\") + (cpu && a.esrgan() ? L"realesrgan-cpu.exe" : a.exe);
 }
 
+std::wstring EnginePath(const Cutter& c) { return AppFolder() + (c.onnx() ? L"\\engines\\cutout-onnx\\cutout-onnx.exe" : L"\\engines\\cutout-ggml\\vision-cli.exe"); }
+std::wstring ModelPath(const Cutter& c) { return AppFolder() + L"\\engines\\cutout-models\\" + c.model; }
+
 void CheckWritable(const std::wstring& folder) {
     SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS);   // 空のドライブで、Windowsのダイアログを出さない
     const std::wstring path = folder + L"\\~snowshell-check-" + std::to_wstring(GetCurrentProcessId()) + L".tmp";
@@ -299,7 +301,7 @@ std::vector<Gpu> ListGpus(const Algorithm& a, const std::atomic<bool>& cancel) {
     try {
         WorkFolder empty;   // 空のフォルダーを渡すと、GPUの一覧だけ出して終わる
         std::string log;
-        try { RunEngine(a, false, L"-i \"" + empty.path + L"\" -o \"" + empty.path + L"\"", cancel, [](const std::wstring&) {}, &log); }
+        try { RunEngine(EnginePath(a, false), L"-i \"" + empty.path + L"\" -o \"" + empty.path + L"\"", cancel, [](const std::wstring&) {}, &log); }
         catch (const ImageError&) {}   // 一覧が出ていれば終了コードは問わない
         found = ParseGpus(log);
         // 番号はエンジンのもの、種類はVulkanに聞いたものを、名前で突き合わせる
@@ -314,6 +316,82 @@ const Gpu* PickGpu(const std::vector<Gpu>& gpus) {
 }
 
 namespace {
+void CheckLimits(Size out, Format format) {
+    if (format == Format::Webp && std::max(out.w, out.h) > WebpMaxEdge) throw ImageError{L"WebPは1辺16383pxまでです。PNGを選んでください"};
+    if ((format == Format::Avif || format == Format::Smaller) && (std::max(out.w, out.h) > AvifMaxEdge || (unsigned long long)out.w * out.h > AvifMaxPixels)) throw ImageError{L"AVIFは1辺32768px、約2億6800万画素までです。PNGを選んでください"};
+}
+
+// 使うGPUを、一括処理の初めに一度だけ決める
+void ChooseGpu(const Algorithm& a, const Settings& s, const std::atomic<bool>& cancel, Batch& batch) {
+    if (!s.cpu) {
+        const auto gpus = ListGpus(a, cancel);
+        if (const Gpu* gpu = PickGpu(gpus)) batch.gpu = *gpu;
+        else batch.reason = L"使えるGPUが見つかりません";
+    }
+    batch.chosen = true;
+    ReportDevice(batch);
+}
+
+// 背景の透過。GPUで失敗したらCPUでやり直す。分割はできないので、拡大と違って途中の段階はない。
+Upscaled Cut(const Job& job, const Settings& s, const std::atomic<bool>& cancel, Batch& batch,
+    const std::function<void(const std::wstring&)>& status) {
+    const Cutter& c = Cutters().at(s.cutter);
+    CheckLimits(ReadSize(job.input), s.format);
+    Upscaled done;
+    const auto folder = std::make_shared<WorkFolder>();
+    done.folder = folder;
+    done.name = folder->path.substr(folder->path.find_last_of(L'\\') + 1);
+    done.alpha = true;
+    status(L"準備中");
+    Result& result = done.result;
+    const std::wstring in = folder->path + L"\\0.png", mask = folder->path + L"\\mask.png";
+    done.png = folder->path + L"\\1.png";
+    Normalize(job.input, in);
+    if (s.cutOnNas && !batch.cutNas.off) {
+        if (batch.device) batch.device(L"NASのCPU", false);
+        status(L"NAS 透過中");
+        try {
+            NasMask(batch.cutNas, in, mask, ReadSize(in), c.model, cancel);
+            status(L"切り抜き中");
+            CutOut(in, mask, done.png);
+            result.device = L"NASのCPU";
+            return done;
+        } catch (const NasUnavailable& e) {
+            batch.cutNas.off = e.rest;
+            batch.cutNas.detail = e.detail;
+            if (batch.cutNas.switched) batch.cutNas.switched(e);
+        }
+    }
+    if (!batch.chosen) ChooseGpu(Algorithms()[0], s, cancel, batch);
+    else if (s.cutOnNas) ReportDevice(batch);
+    result.cpu = batch.gpu.id.empty() || batch.heavy;
+    if (result.cpu) result.note = batch.reason;
+    for (std::wstring gpuError;;) {
+        status(result.cpu ? L"CPU 透過中" : L"透過中");
+        try {
+            const std::wstring files = L"-i \"" + in + L"\" -o \"" + mask + L"\" -m \"" + ModelPath(c) + L"\"";
+            DeleteFileW(mask.c_str());
+            RunEngine(EnginePath(c), c.onnx() ? files + L" -g \"" + (result.cpu ? L"-1" : batch.gpu.name) + L"\"" : L"birefnet " + files + L" -b " + (result.cpu ? L"cpu" : L"gpu"),
+                cancel, [](const std::wstring&) {});
+            ReadSize(mask);   // 書けていなければここで失敗する
+            break;
+        } catch (const ImageError& e) {
+            if (result.cpu) throw ImageError{gpuError.empty() ? e.message : L"GPU（" + gpuError + L"）、CPU（" + e.message + L"）とも失敗"};
+            gpuError = e.message;
+        }
+        // どの画像も同じ大きさに直して処理するので、1枚が載らなければ残りも載らない
+        result.cpu = batch.heavy = true;
+        result.note = batch.reason = L"このモデルをGPUで動かせないため、CPUで処理：" + gpuError;
+        ReportDevice(batch, result.note);
+    }
+    if (cancel) throw Cancelled{};
+    status(L"切り抜き中");
+    CutOut(in, mask, done.png);
+    result.device = result.cpu ? L"CPU" : batch.gpu.name;
+    if (s.cutOnNas) result.note += (result.note.empty() ? L"" : L"\n") + batch.cutNas.detail;
+    return done;
+}
+
 Upscaled Scale(const Job& job, const Settings& s, const std::atomic<bool>& cancel, Batch& batch,
     const std::function<void(const std::wstring&)>& status) {
     const Algorithm& a = Algorithms().at(s.algorithm);
@@ -328,23 +406,15 @@ Upscaled Scale(const Job& job, const Settings& s, const std::atomic<bool>& cance
         if ((unsigned long long)check.w * check.h * 4 > 0x7fffffffULL) throw ImageError{L"出力が大きすぎます。「大きさ」の値を下げてください"};
     }
 
-    if (s.format == Format::Webp && std::max(out.w, out.h) > WebpMaxEdge) throw ImageError{L"WebPは1辺16383pxまでです。PNGを選んでください"};
-    if ((s.format == Format::Avif || s.format == Format::Smaller) && (std::max(out.w, out.h) > AvifMaxEdge || (unsigned long long)out.w * out.h > AvifMaxPixels)) throw ImageError{L"AVIFは1辺32768px、約2億6800万画素までです。PNGを選んでください"};
+    CheckLimits(out, s.format);
 
     Upscaled done;
     const auto folder = std::make_shared<WorkFolder>();
     const WorkFolder& work = *folder;
     done.folder = folder;
     status(L"準備中");
-    if (!batch.chosen) {
-        if (!s.cpu) {
-            const auto gpus = ListGpus(a, cancel);
-            if (const Gpu* gpu = PickGpu(gpus)) batch.gpu = *gpu;
-            else batch.reason = L"使えるGPUが見つかりません";
-        }
-        batch.chosen = true;
-        ReportDevice(batch);
-    } else if (batch.detour) ReportDevice(batch);   // GPUに戻る
+    if (!batch.chosen) ChooseGpu(a, s, cancel, batch);
+    else if (batch.detour) ReportDevice(batch);   // GPUに戻る
     batch.detour = false;
     Result& result = done.result;
     result.cpu = batch.gpu.id.empty();
@@ -412,15 +482,14 @@ Upscaled Scale(const Job& job, const Settings& s, const std::atomic<bool>& cance
 Result Save(const Upscaled& image, const Job& job, const Settings& s, const std::atomic<bool>& cancel, Batch& batch,
     const std::function<void(const std::wstring&)>& status) {
     if (cancel) throw Cancelled{};
-    const Algorithm& a = Algorithms().at(s.algorithm);
-    const Size out = TargetSize(ReadSize(job.input), s.target);
+    const Size in = ReadSize(job.input), out = s.cutout ? in : TargetSize(in, s.target);
     Result result = image.result;
     const Format format = s.format == Format::Jpeg && image.alpha ? Format::Png : s.format;   // JPEGは透明を持てない
     const bool wanted = s.nas && NasCan(format);
     if (wanted) result.converter = batch.nas.off ? L"PC" : L"NAS";
     status(wanted ? L"保存中（" + result.converter + L"）" : L"保存中");
     const size_t slash = job.input.find_last_of(L'\\');
-    const std::wstring folder = OutputFolder(job, s.place);
+    const std::wstring folder = OutputFolder(job, s.place, s.cutout);
     std::wstring name = job.input.substr(slash + 1);
     name = name.substr(0, name.find_last_of(L'.'));
     MakeFolders(folder);
@@ -441,7 +510,7 @@ Result Save(const Upscaled& image, const Job& job, const Settings& s, const std:
     if (cancel) throw Cancelled{};
     result.saved = saved.note;
     const std::wstring label = s.target.by == ByScale ? L"x" + Number(s.target.value) : s.target.by == ByMegapixel ? Number(s.target.value) + L"mp" : (s.target.by == ByShortEdge ? L"short" : L"") + Number(s.target.value) + L"px";
-    result.path = Publish(temporary.path, folder + L"\\" + name + L"_" + a.tag + L"_" + label, saved.format == Format::Jpeg ? L".jpg" : saved.format == Format::Webp ? L".webp" : saved.format == Format::Avif ? L".avif" : L".png");
+    result.path = Publish(temporary.path, folder + L"\\" + name + L"_" + (s.cutout ? L"cut-" + std::wstring(Cutters().at(s.cutter).tag) : Algorithms().at(s.algorithm).tag + (L"_" + label)), saved.format == Format::Jpeg ? L".jpg" : saved.format == Format::Webp ? L".webp" : saved.format == Format::Avif ? L".avif" : L".png");
     temporary.path.clear();
     return result;
 }
@@ -449,8 +518,8 @@ Result Save(const Upscaled& image, const Job& job, const Settings& s, const std:
 
 Result Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cancel, Batch& batch,
     const std::function<void(const std::wstring&)>& status) {
-    struct CleanUp { Nas& nas; ~CleanUp() { NasCleanUp(nas); } } cleanUp{batch.nas};
-    return Save(Scale(job, s, cancel, batch, status), job, s, cancel, batch, status);
+    struct CleanUp { Batch& batch; ~CleanUp() { NasCleanUp(batch.nas); NasCleanUp(batch.cutNas); } } cleanUp{batch};
+    return Save(s.cutout ? Cut(job, s, cancel, batch, status) : Scale(job, s, cancel, batch, status), job, s, cancel, batch, status);
 }
 
 void UpscaleAll(const std::vector<Job>& jobs, const Settings& s, const std::atomic<bool>& cancel, Batch& batch,
@@ -490,7 +559,7 @@ void UpscaleAll(const std::vector<Job>& jobs, const Settings& s, const std::atom
         }
         if (cancel) break;
         attempt(i, [&](const auto& status) {
-            Upscaled done = Scale(jobs[i], s, cancel, batch, status);
+            Upscaled done = s.cutout ? Cut(jobs[i], s, cancel, batch, status) : Scale(jobs[i], s, cancel, batch, status);
             report(i, State::Scaled, L"", nullptr);
             std::lock_guard<std::mutex> hold(lock);
             waiting.emplace_back(i, std::move(done));
@@ -500,4 +569,5 @@ void UpscaleAll(const std::vector<Job>& jobs, const Settings& s, const std::atom
     { std::lock_guard<std::mutex> hold(lock); ended = true; }
     changed.notify_all();
     saver.join();
+    NasCleanUp(batch.cutNas);
 }

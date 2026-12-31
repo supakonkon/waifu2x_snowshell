@@ -1,0 +1,9 @@
+透過モデルの出所とライセンス
+
+BiRefNet-ToonOut-F16.gguf  MIT  https://huggingface.co/Acly/BiRefNet-toonout-GGUF
+BiRefNet-F16.gguf          MIT  https://huggingface.co/Acly/BiRefNet-GGUF
+BiRefNet-lite-F16.gguf     MIT  https://huggingface.co/Acly/BiRefNet-GGUF
+ben3.onnx                  MIT  https://huggingface.co/PramaLLC/BEN3
+                           MetaのDINOv3を含むため、DINOv3 Licenseにも従う（licenses\dinov3.txt）
+RMBG-2.0-F16.gguf          CC BY-NC 4.0（非商用のみ）  https://huggingface.co/briaai/RMBG-2.0
+                           rembgが配布するONNXを、重みを16bitにして詰め替えたもの。(C) BRIA AI

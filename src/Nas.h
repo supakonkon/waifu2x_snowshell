@@ -1,4 +1,5 @@
-// WebPとAVIFへの変換を、A:\（NASからも見えるRAMディスク）を通してNASの worker-python に頼む。受け渡しの決まりは issue #5。
+// WebPとAVIFへの変換と、透過のマスク作りを、A:\（NASからも見えるRAMディスク）を通してNASの worker-python に頼む。
+// 受け渡しの決まりは、変換が issue #5、透過が docs/cutout.md。
 #pragma once
 #include <functional>
 #include <string>
@@ -7,8 +8,8 @@
 
 struct Cancelled {};
 
-// NASで変換できないので、PCで変換する。shownは画面に出す理由（後に「このPCで保存します」が続く）、detailはその詳細。
-struct NasUnavailable { std::wstring shown, detail; bool rest; };   // restは、残りの画像もPCにすること
+// NASでできないので、PCでする。shownは画面に出す理由（後に「このPCで保存します」などが続く）、detailはその詳細。
+struct NasUnavailable { std::wstring shown, detail; bool rest, cutout = false; };   // restは、残りの画像もPCにすること
 
 // 一括処理の間だけ引き継ぐ状態
 struct Nas {
@@ -22,4 +23,6 @@ struct Nas {
 bool NasCan(Format format);   // NASに頼める形式か
 // 引数と戻り値はSaveFinalと同じ。NASを使えなければNasUnavailable、中止はCancelled、保存先の失敗はImageErrorを投げる。
 Saved NasSave(Nas& nas, const std::wstring& in, const std::wstring& out, Size size, Format format, const std::wstring& source, const std::atomic<bool>& cancel);
+// 前景ほど白いマスクを、NASに作らせてmaskに書く。modelはモデルのファイル名。失敗したときの扱いはNasSaveと同じ。
+void NasMask(Nas& nas, const std::wstring& png, const std::wstring& mask, Size size, const std::wstring& model, const std::atomic<bool>& cancel);
 void NasCleanUp(Nas& nas);    // 取り消した依頼が消えるのを見届ける。ワーカーが消さなければ自分で消す
