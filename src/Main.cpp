@@ -7,6 +7,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include "Audio.h"
 #include "Upscale.h"
 
 namespace {
@@ -14,6 +15,7 @@ enum { ID_LIST = 100, ID_ALGORITHM, ID_NOISE, ID_TTA, ID_VALUE, ID_FORMAT, ID_ST
     ID_HEADING = 200, ID_LINE = 210, ID_BY = 220, ID_PLACE = 230, ID_CONVERT = 240, ID_RUN = 250, ID_FINISH = 260 };   // 見出し3つ、線3本、指定方法（ByScaleなどを足す）、保存先2つ（元画像と同じ、A:\\）、変換する場所2つ（このPC、NAS）、透過を実行する場所2つ（同じ）、透明な部分の仕上げ3つ（Finishを足す）
 const UINT WM_ITEM = WM_APP + 1, WM_FINISHED = WM_APP + 2, WM_THUMBNAIL = WM_APP + 3, WM_GPUS = WM_APP + 4, WM_DEVICE = WM_APP + 5, WM_CHOSEN = WM_APP + 6, WM_NAS = WM_APP + 7;
 const int Panel = 336, TipWidth = 330;   // 設定欄の幅と、強みと弱みの説明の最大幅（96dpi）
+const int Head = 40;   // いちばん上の「画像」「音源」の高さ（96dpi）
 const int Top = 12;   // 見出しをタブに替えて増えた高さ
 const int Edge = 150, CellW = 176, CellH = 200;   // 96dpiでの縮小画像とマスの大きさ
 
@@ -24,7 +26,8 @@ struct Picture { unsigned id; std::vector<BYTE> pixels; Size size; };
 const int SizeBys[] = {ByScale, ByLongEdge, ByShortEdge, ByMegapixel};
 const COLORREF Gray = RGB(107, 107, 107), Orange = RGB(176, 88, 0);
 
-HWND window;
+HWND window;   // 画像のページ。画面全体（frame）の中に、音源のページと入れ替わりで出る
+HWND frame, category, audioPage, focusInFrame;   // focusInFrameは、ほかのウィンドウに移る前にフォーカスがあった所
 HFONT font, headingFont, emptyFont;
 int dpi = 96;
 std::vector<Item> items;
@@ -666,6 +669,7 @@ void SaveSettings() {
     put(L"fill_color", std::to_wstring(GetRValue(fillColor) << 16 | GetGValue(fillColor) << 8 | GetBValue(fillColor)));
     put(L"cut_nas", cutOnNas ? L"1" : L"0");
     put(L"tab", cutout ? L"1" : L"0");
+    put(L"category", TabCtrl_GetCurSel(category) == 1 ? L"1" : L"0");
     WritePrivateProfileStringW(L"settings", L"gpu", nullptr, ini.c_str());   // 装置を選べたころの設定は使わない
 }
 
@@ -807,6 +811,16 @@ void Layout() {
     for (int id : {ID_START, ID_STOP}) place(id, left + Px(16), bottom - Px(16 + 40), Px(304), Px(40));
 }
 
+// 終えてよければtrue。処理中なら中止し、済んだときにframeへWM_CLOSEを送る
+bool QuitImages() {
+    if (!running) return true;
+    closing = true;
+    cancel = true;
+    Status(L"中止して終了します");
+    RefreshControls();
+    return false;
+}
+
 // クライアント領域の大きさ（96dpi）から、枠を含むウィンドウの大きさを求める
 SIZE WindowSize(int w, int h) {
     RECT r = {0, 0, Px(w), Px(h)};
@@ -824,17 +838,6 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         HideTip();
         Layout();
         return 0;
-    case WM_MOVE:
-        HideTip();
-        return 0;
-    case WM_ACTIVATE:
-        if (LOWORD(wp) == WA_INACTIVE) HideTip();
-        break;
-    case WM_GETMINMAXINFO: {
-        const SIZE least = WindowSize(800, 560);
-        ((MINMAXINFO*)lp)->ptMinTrackSize = {least.cx, least.cy};
-        return 0;
-    }
     case DM_GETDEFID:   // Enterで開始する
         return MAKELRESULT(ID_START, DC_HASDEFID);
     case WM_CTLCOLORSTATIC: {
@@ -855,7 +858,7 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         }
         DragFinish(d);
         AddPaths(paths);
-        SetForegroundWindow(h);
+        SetForegroundWindow(frame);
         return 0;
     }
     case WM_COMMAND:
@@ -996,15 +999,11 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         worker.join();
         running = false;
         switchedAt = GetTickCount64();
-        if (closing) { DestroyWindow(h); return 0; }
+        if (closing) { PostMessageW(frame, WM_CLOSE, 0, 0); return 0; }
         Status((cancel ? L"中止：成功 " : L"終了：成功 ") + std::to_wstring(wp) + L" 枚" + (doneOnCpu ? L"（うちCPU " + std::to_wstring(doneOnCpu) + L" 枚）" : L"") + L"、失敗 " + std::to_wstring(lp) + L" 枚");
         ShowDevice();
         RefreshControls();
-        FlashWindow(h, TRUE);
-        return 0;
-    case WM_CLOSE:
-        if (running) { closing = true; cancel = true; Status(L"中止して終了します"); RefreshControls(); return 0; }
-        DestroyWindow(h);
+        FlashWindow(frame, TRUE);
         return 0;
     case WM_DESTROY:
         SaveSettings();
@@ -1012,6 +1011,80 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         wake.notify_all();
         painter.join();
         prober.join();
+        return 0;
+    }
+    return DefWindowProcW(h, message, wp, lp);
+}
+
+HWND Page() { return TabCtrl_GetCurSel(category) == 1 ? audioPage : window; }
+
+// 画像と音源を入れ替える。隠れた側の処理は、そのまま続く
+void ShowPage() {
+    HideTip();
+    const HWND shown = Page();
+    ShowWindow(shown == window ? audioPage : window, SW_HIDE);
+    ShowWindow(shown, SW_SHOW);
+    SetFocus(GetDlgItem(shown, ID_LIST));   // 一覧の番号は、どちらのページも同じ
+}
+
+void SelectPage(int i) {
+    TabCtrl_SetCurSel(category, i);
+    ShowPage();
+}
+
+LRESULT CALLBACK FrameProcedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
+    switch (message) {
+    case WM_CREATE: {
+        frame = h;
+        category = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TCS_FIXEDWIDTH, 0, 0, 10, 10, h, nullptr, GetModuleHandleW(nullptr), nullptr);
+        SendMessageW(category, WM_SETFONT, (WPARAM)headingFont, FALSE);
+        TabCtrl_SetItemSize(category, Px(120), Px(28));
+        for (int i : {0, 1}) {
+            wchar_t name[8];
+            lstrcpyW(name, i ? L"音源" : L"画像");
+            TCITEMW item = {};
+            item.mask = TCIF_TEXT;
+            item.pszText = name;
+            TabCtrl_InsertItem(category, i, &item);
+        }
+        if (!CreateWindowExW(WS_EX_CONTROLPARENT, L"SnowshellImages", L"", WS_CHILD | WS_CLIPCHILDREN, 0, 0, 10, 10, h, nullptr, GetModuleHandleW(nullptr), nullptr)) return -1;
+        audioPage = CreateAudioPage(h, dpi, {font, headingFont, emptyFont});
+        if (!audioPage) return -1;
+        DragAcceptFiles(h, TRUE);
+        SelectPage(GetPrivateProfileIntW(L"settings", L"category", 0, ini.c_str()) == 1);
+        return 0;
+    }
+    case WM_SIZE: {
+        HideTip();
+        const int width = LOWORD(lp), height = HIWORD(lp);
+        MoveWindow(category, Px(8), Px(6), width - Px(16), Px(Head - 6), TRUE);
+        for (HWND page : {window, audioPage}) MoveWindow(page, 0, Px(Head), width, std::max(0, height - Px(Head)), TRUE);
+        return 0;
+    }
+    case WM_MOVE:
+        HideTip();
+        return 0;
+    case WM_ACTIVATE:
+        if (LOWORD(wp) == WA_INACTIVE) HideTip();
+        else SetFocus(focusInFrame && IsChild(h, focusInFrame) && IsWindowVisible(focusInFrame) ? focusInFrame : GetDlgItem(Page(), ID_LIST));
+        if (LOWORD(wp) == WA_INACTIVE) focusInFrame = GetFocus();
+        return 0;
+    case WM_GETMINMAXINFO: {
+        const SIZE least = WindowSize(800, 560 + Head);
+        ((MINMAXINFO*)lp)->ptMinTrackSize = {least.cx, least.cy};
+        return 0;
+    }
+    case WM_NOTIFY:
+        if (((NMHDR*)lp)->hwndFrom == category && ((NMHDR*)lp)->code == TCN_SELCHANGE) ShowPage();
+        return 0;
+    case WM_DROPFILES:   // 「画像」「音源」の横に落とされたもの
+        return SendMessageW(Page(), message, wp, lp);
+    case WM_CLOSE: {
+        const bool images = QuitImages(), audio = QuitAudio();   // 両方に中止を伝える。済んだ側が、もう一度WM_CLOSEを送ってくる
+        if (images && audio) DestroyWindow(h);
+        return 0;
+    }
+    case WM_DESTROY:
         PostQuitMessage(0);
         return 0;
     }
@@ -1037,26 +1110,38 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     c.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
     c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     c.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
+    c.lpszClassName = L"SnowshellImages";
+    RegisterClassW(&c);
+    c.lpfnWndProc = FrameProcedure;
     c.lpszClassName = L"SnowshellLite";
     RegisterClassW(&c);
     // 下端の開始ボタンが画面の外に出ないよう、作業領域の中央に置く
     RECT area;
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
-    SIZE size = WindowSize(1040, 648);
+    SIZE size = WindowSize(1040, 648 + Head);
     size = {std::min(size.cx, area.right - area.left), std::min(size.cy, area.bottom - area.top)};
     HWND h = CreateWindowExW(0, c.lpszClassName, L"Snowshell Lite", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         (area.left + area.right - size.cx) / 2, (area.top + area.bottom - size.cy) / 2, size.cx, size.cy, nullptr, nullptr, instance, nullptr);
     if (!h) return 1;
     ShowWindow(h, show);
 
-    int count = 0;   // exeのアイコンへ落とされた画像も受け取る
+    int count = 0;   // exeのアイコンへ落とされたファイルも受け取る
     if (LPWSTR* args = CommandLineToArgvW(GetCommandLineW(), &count)) {
-        if (count > 1) AddPaths(std::vector<std::wstring>(args + 1, args + count));
+        std::vector<std::wstring> images, audio;
+        for (int i = 1; i < count; ++i) (IsAudio(args[i]) ? audio : images).push_back(args[i]);
         LocalFree(args);
+        if (!audio.empty()) AddAudio(audio);
+        if (!images.empty()) AddPaths(images);
+        if (audio.empty() != images.empty()) SelectPage(!audio.empty());
     }
     MSG m;
-    while (GetMessageW(&m, nullptr, 0, 0) > 0)
-        if (!IsDialogMessageW(h, &m)) { TranslateMessage(&m); DispatchMessageW(&m); }
+    while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+        if (m.message == WM_KEYDOWN && m.wParam == VK_TAB && GetKeyState(VK_CONTROL) < 0) {   // Ctrl+Tabで画像と音源を切り替える
+            SelectPage(!TabCtrl_GetCurSel(category));
+            continue;
+        }
+        if (!IsDialogMessageW(Page(), &m)) { TranslateMessage(&m); DispatchMessageW(&m); }
+    }
     CoUninitialize();
     return 0;
 }
