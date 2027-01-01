@@ -68,7 +68,7 @@ GTX 1050 TiのWindows PCでは、GPUとCPUの全アルゴリズムが成功し�
 
 「透過」のタブで、モデルと実行する場所を選んで「透過開始」を押す。大きさは変えず、`名前_cut-モデル.png` の形で保存する。フォルダーごと入れた画像は `フォルダー名_cutout\` に置く。JPEGを選んでいても、透明を持てるPNGで保存する。
 
-実行する場所は、このPC（GPUを使い、動かなければCPU）かNAS（`worker-python` 1.12以降のCPU。使えなければこのPC）。モデルごとの特徴、速さ、出所は [docs/cutout.md](docs/cutout.md)。
+実行する場所は、このPC（GPUを使い、動かなければCPU）かNAS（`worker-python` 1.12以降。NASのGPUを使い、動かなければCPU。NASが使えなければこのPC）。モデルごとの特徴、速さ、出所は [docs/cutout.md](docs/cutout.md)。
 
 ## ビルド
 

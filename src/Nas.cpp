@@ -243,7 +243,7 @@ Saved NasSave(Nas& nas, const std::wstring& in, const std::wstring& out, Size si
     return {webp ? Format::Webp : Format::Avif, note};
 }
 
-void NasMask(Nas& nas, const std::wstring& png, const std::wstring& mask, Size size, const std::wstring& model, const std::atomic<bool>& cancel) {
+Masked NasMask(Nas& nas, const std::wstring& png, const std::wstring& mask, Size size, const std::wstring& model, const std::atomic<bool>& cancel) {
     try {
         CheckSize(size);
         Request request{nas, NewFolder()};
@@ -252,6 +252,7 @@ void NasMask(Nas& nas, const std::wstring& png, const std::wstring& mask, Size s
         Receive(request.folder + L"\\mask.png", mask, wcstoull(status[L"mask_bytes"].c_str(), nullptr, 10), cancel);
         try { ReadSize(mask); } catch (const ImageError&) { throw Failed(L"NASが作ったマスクを読めません"); }
         request.received = true;
+        return {status[L"device"] != L"gpu", status[L"note"]};
     } catch (NasUnavailable e) {
         for (std::wstring* s : {&e.shown, &e.detail})
             for (size_t i; (i = s->find(L"変換")) != std::wstring::npos;) s->replace(i, 2, L"透過");

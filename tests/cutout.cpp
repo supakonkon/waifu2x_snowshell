@@ -1,6 +1,6 @@
-// 透過の処理テスト。使い方： cutout-test.exe <pc|nas|old|silent|cancel> 画像... （engines入りの実行フォルダーに置く）
+// 透過の処理テスト。使い方： cutout-test.exe <pc|nas|nas-cpu|old|silent|cancel> 画像... （engines入りの実行フォルダーに置く）
 // pc: 全モデルをこのPCのCPUで通し、GPUが使えないときの切り替えも見る。
-// ほかは A:\ を見るワーカーが要る。nas: 1.12、old: 1.11、silent: なし、cancel: 1.12。
+// ほかは A:\ を見るワーカーが要る。nas: 1.12、nas-cpu: 1.12を環境変数 CUTOUT_GPU=0 で、old: 1.11、silent: なし、cancel: 1.12。
 #include <cstdio>
 #include <thread>
 #include "Upscale.h"
@@ -47,10 +47,11 @@ int wmain(int argc, wchar_t** argv) {
             for (int i = 0; i < 2; ++i) Run(argv[2], c, batch, Format::Jpeg, false, L"CPU", true);
             Expect(batch.heavy, L"残りもCPUで処理する");
         }
-    } else if (mode == L"nas") {
+    } else if (mode == L"nas" || mode == L"nas-cpu") {
+        const bool gpu = mode == L"nas";
         Batch batch;
         for (size_t c = 0; c < Cutters().size(); ++c)
-            for (int i = 2; i < argc; ++i) Run(argv[i], c, batch, Format::Png, true, L"NASのCPU", false);
+            for (int i = 2; i < argc; ++i) Run(argv[i], c, batch, Format::Png, true, gpu ? L"NASのGPU" : L"NASのCPU", !gpu);
         Expect(!batch.chosen, L"PCのGPUには触らない");
     } else if (mode == L"old" || mode == L"silent") {
         Batch batch;

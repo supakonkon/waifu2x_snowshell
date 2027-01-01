@@ -13,6 +13,7 @@ struct NasUnavailable { std::wstring shown, detail; bool rest, cutout = false; }
 
 // 一括処理の間だけ引き継ぐ状態
 struct Nas {
+    bool told = false;                 // 透過に使った装置を画面に出した
     bool off = false;                  // 残りの画像をPCで変換する
     std::wstring detail;               // そうした理由
     std::vector<std::wstring> left;    // 取り消したあと、まだ残っているかもしれない依頼のフォルダー
@@ -23,6 +24,7 @@ struct Nas {
 bool NasCan(Format format);   // NASに頼める形式か
 // 引数と戻り値はSaveFinalと同じ。NASを使えなければNasUnavailable、中止はCancelled、保存先の失敗はImageErrorを投げる。
 Saved NasSave(Nas& nas, const std::wstring& in, const std::wstring& out, Size size, Format format, const std::wstring& source, const std::atomic<bool>& cancel);
+struct Masked { bool cpu; std::wstring note; };   // cpuは、NASのGPUで動かずCPUで処理したこと。noteはその理由
 // 前景ほど白いマスクを、NASに作らせてmaskに書く。modelはモデルのファイル名。失敗したときの扱いはNasSaveと同じ。
-void NasMask(Nas& nas, const std::wstring& png, const std::wstring& mask, Size size, const std::wstring& model, const std::atomic<bool>& cancel);
+Masked NasMask(Nas& nas, const std::wstring& png, const std::wstring& mask, Size size, const std::wstring& model, const std::atomic<bool>& cancel);
 void NasCleanUp(Nas& nas);    // 取り消した依頼が消えるのを見届ける。ワーカーが消さなければ自分で消す

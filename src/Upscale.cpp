@@ -348,13 +348,17 @@ Upscaled Cut(const Job& job, const Settings& s, const std::atomic<bool>& cancel,
     done.png = folder->path + L"\\1.png";
     Normalize(job.input, in);
     if (s.cutOnNas && !batch.cutNas.off) {
-        if (batch.device) batch.device(L"NASのCPU", false);
+        if (batch.device && !batch.cutNas.told) batch.device(L"NAS", false);
         status(L"NAS 透過中");
         try {
-            NasMask(batch.cutNas, in, mask, ReadSize(in), c.model, cancel);
+            const Masked masked = NasMask(batch.cutNas, in, mask, ReadSize(in), c.model, cancel);
             status(L"切り抜き中");
             CutOut(in, mask, done.png);
-            result.device = L"NASのCPU";
+            result.cpu = masked.cpu;
+            result.note = masked.note;
+            result.device = masked.cpu ? L"NASのCPU" : L"NASのGPU";
+            if (batch.device) batch.device(masked.cpu ? L"NASのCPU（遅い）。NASのGPUを使えません\n" + masked.note : result.device, masked.cpu);
+            batch.cutNas.told = true;
             return done;
         } catch (const NasUnavailable& e) {
             batch.cutNas.off = e.rest;

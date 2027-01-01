@@ -99,7 +99,7 @@ HWND Add(const wchar_t* type, const wchar_t* text, DWORD style, int id, DWORD ex
 
 // 開始前に、どの装置で処理するかを示す
 void PreviewDevice() {
-    if (cutout && cutOnNas) ShowDevice(L"NASのCPU", false);
+    if (cutout && cutOnNas) ShowDevice(L"NAS", false);
     else if (!probed) ShowDevice(L"使えるGPUを調べています…", false);
     else if (!gpuName.empty()) ShowDevice(gpuName, false);
     else ShowDevice(L"使えるGPUが見つからないため、CPUで処理（とても遅い）\nCPUではTTAは使えません", true);
@@ -221,7 +221,7 @@ void ShowTab() {
 void SetRun(bool nas) {
     cutOnNas = nas;
     for (int i : {0, 1}) Check(ID_RUN + i, i == nas);
-    SetWindowTextW(Get(ID_RUN_HINT), nas ? L"NASのCPU。使えないときはこのPC" : L"GPU。動かないときはCPU");
+    SetWindowTextW(Get(ID_RUN_HINT), nas ? L"NASのGPU。動かないときはCPU" : L"GPU。動かないときはCPU");
     nasFailure.reset();
     PreviewDevice();
 }

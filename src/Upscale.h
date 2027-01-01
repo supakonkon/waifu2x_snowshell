@@ -9,7 +9,7 @@
 struct Settings {
     bool cutout = false;    // 拡大せず、背景を透過する
     size_t cutter = 0;
-    bool cutOnNas = false;  // 透過をNASのCPUで行う
+    bool cutOnNas = false;  // 透過をNASで行う
     size_t algorithm = 0;
     int noise = 0;
     bool tta = false;

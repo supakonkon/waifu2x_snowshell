@@ -12,12 +12,26 @@ ok   絵_cut-ben3_1.png 11秒 透明49% PNG 363KB 装置=CPU このモデルをG
 ok   残りもCPUで処理する
 0 failure(s)
 
-== NAS（worker-python 1.12のworker.pyを、CPU 5個分に絞って動かしたもの）
-ok   photo_cut-toonout.png 20秒 透明29% PNG 562KB 装置=NASのCPU 
-ok   photo_cut-birefnet.png 21秒 透明26% PNG 556KB 装置=NASのCPU 
-ok   photo_cut-birefnet-lite.png 8秒 透明26% PNG 555KB 装置=NASのCPU 
-ok   photo_cut-rmbg2.png 20秒 透明26% PNG 563KB 装置=NASのCPU 
-ok   photo_cut-ben3.png 12秒 透明28% PNG 542KB 装置=NASのCPU 
+== NASのGPU（worker-python 1.12のworker.pyを、NASのRadeonで動かしたもの）
+ok   photo_cut-toonout_1.png 9秒 透明29% PNG 561KB 装置=NASのGPU 
+ok   a_cut-toonout.png 9秒 透明60% PNG 119KB 装置=NASのGPU 
+ok   photo_cut-birefnet_1.png 8秒 透明26% PNG 556KB 装置=NASのGPU 
+ok   a_cut-birefnet.png 9秒 透明60% PNG 72KB 装置=NASのGPU 
+ok   photo_cut-birefnet-lite_1.png 5秒 透明26% PNG 555KB 装置=NASのGPU 
+ok   a_cut-birefnet-lite_2.png 4秒 透明60% PNG 68KB 装置=NASのGPU 
+ok   photo_cut-rmbg2_1.png 8秒 透明26% PNG 563KB 装置=NASのGPU 
+ok   a_cut-rmbg2.png 9秒 透明60% PNG 86KB 装置=NASのGPU 
+ok   photo_cut-ben3_1.png 8秒 透明28% PNG 542KB 装置=NASのGPU 
+ok   a_cut-ben3.png 9秒 透明60% PNG 57KB 装置=NASのGPU 
+ok   PCのGPUには触らない
+0 failure(s)
+
+== NASのGPUが見えないとき（CPU 5個分）
+ok   photo_cut-toonout_3.png 23秒 透明29% PNG 562KB 装置=NASのCPU NASのGPUで動かせないため、CPUで処理：Initializing backend... Error: Failed to initialize backend, no suitable device available
+ok   photo_cut-birefnet_3.png 22秒 透明26% PNG 556KB 装置=NASのCPU NASのGPUで動かせないため、CPUで処理：Initializing backend... Error: Failed to initialize backend, no suitable device available
+ok   photo_cut-birefnet-lite_3.png 9秒 透明26% PNG 555KB 装置=NASのCPU NASのGPUで動かせないため、CPUで処理：Initializing backend... Error: Failed to initialize backend, no suitable device available
+ok   photo_cut-rmbg2_2.png 21秒 透明26% PNG 562KB 装置=NASのCPU NASのGPUで動かせないため、CPUで処理：Initializing backend... Error: Failed to initialize backend, no suitable device available
+ok   photo_cut-ben3_2.png 14秒 透明28% PNG 542KB 装置=NASのCPU NASのGPUで動かせないため、CPUで処理：onnxruntime.capi.onnxruntime_pybind11_state.EPFail: [ONNXRuntimeError] : 11 : EP_FAIL : /onnxruntime_src/onnxruntime/core/session/plugin_ep/ep_plugin_provider_interfaces.cc:393 virtual std::unique_ptr
 ok   PCのGPUには触らない
 0 failure(s)
 
