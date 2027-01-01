@@ -438,7 +438,7 @@ def align(a, b):
 def pair(a, b):
     """2件の比較。winは0か1、同等は-1、決められなければNone。"""
     (sa, ma), (sb, mb) = a, b
-    out = {"match": None, "offset_seconds": None, "gain_db": None, "win": None, "relation": "different", "reasons": [], "common": None}
+    out = {"match": None, "offset_seconds": None, "gain_db": None, "win": None, "relation": "different", "reasons": [], "common": None, "high_band": None}
     if min(len(sa) * ma["frame"], len(sb) * mb["frame"]) < 5 or gate(sa).sum() * ma["frame"] < MIN_SECONDS or gate(sb).sum() * mb["frame"] < MIN_SECONDS:
         out["relation"] = "unknown"
         out["reasons"] = ["音のある部分が短すぎて、同じ素材かどうかを確かめられません"]
@@ -474,6 +474,12 @@ def pair(a, b):
     if max(shape) > 3:
         out["reasons"] = [f"同じ曲ですが、両方に残る帯域でも音のバランスが最大{max(shape):.1f}dB違います。別のマスターの可能性があり、優劣は決められません"]
         return out
+    # 上端が同じでも高域の強さは違いうるので、両方に残る8kHz以上も比べる。dbは、aから見たbの強さ
+    high = [(lo, min(hi, *effective)) for lo, hi in BANDS if lo >= 8000 and min(hi, *effective) - lo >= 500]
+    if high:
+        db, lo, hi = max(((float(mean_db(means[1][p // STEP_HZ:q // STEP_HZ]) - mean_db(means[0][p // STEP_HZ:q // STEP_HZ])), p, q) for p, q in high), key=lambda v: abs(v[0]))
+        if abs(db) > 3:
+            out["high_band"] = {"from_hz": lo, "to_hz": hi, "db": round(db, 1)}
     lower = int(effective[1] < effective[0])   # 実効が低い方
     upper = 1 - lower
     gap = effective[upper] - effective[lower]
@@ -486,7 +492,11 @@ def pair(a, b):
         if hurt:
             out["reasons"] = ["残っている帯域は同じくらいですが、一方の波形が潰れています", "優劣は帯域だけでは決められません"]
             return out
-        out |= {"win": -1, "reasons": [f"共通の区間で、残っている帯域は同じくらいです（差{khz(gap)}）"]}
+        same = f"共通の区間で、残っている帯域は同じくらいです（差{khz(gap)}）"
+        if out["high_band"]:
+            out["reasons"] = [same, "高域の強さが違うので、同等とはしません。優劣は帯域だけでは決められません"]
+            return out
+        out |= {"win": -1, "reasons": [same]}
         return out
     cut = xs[lower]["cutoff"]
     if cut["state"] != "detected":
@@ -501,6 +511,9 @@ def pair(a, b):
     reason = f"もう一方は{khz(cut['hz'])}で途切れ、こちらは{khz(effective[upper])}まで信号が残っています（共通の{out['common']['seconds']:.0f}秒で比較）"
     if damaged(upper):
         out["reasons"] = [reason.replace("もう一方", "片方").replace("こちら", "もう片方"), "ただし、高域が残る方は波形が潰れています。総合の優劣は決められません"]
+        return out
+    if out["high_band"] and (out["high_band"]["db"] < 0) == (upper == 1):
+        out["reasons"] = [reason.replace("もう一方", "片方").replace("こちら", "もう片方"), "ただし、上まで残る方は、両方に残る高域が弱くなっています。総合の優劣は決められません"]
         return out
     out |= {"win": upper, "reasons": [reason]}
     return out
@@ -544,6 +557,10 @@ def compare(features):
             common = p["common"]["effective_hz"]
             mine, other = (common if i < j else common[::-1])
             reasons = [f"こちらは{khz(mine)}まで、もう一方は{khz(other)}まで信号が残っています（共通の{p['common']['seconds']:.0f}秒で比較）"]
+        if p["high_band"]:
+            h = p["high_band"]
+            db = -h["db"] if i < j else h["db"]
+            reasons.append(f"こちらの{khz(h['from_hz'])}～{khz(h['to_hz'])}は、もう一方より{abs(db):.0f}dB{'強い' if db > 0 else '弱い'}です（音量を揃えて比較）")
         first = min(mates + [i])
         gain = 0.0 if i == first else pairs[first, i]["gain_db"] or 0.0
         items.append({"state": state, "group": group[i], "against": j, "reasons": reasons, "gain_db": gain})

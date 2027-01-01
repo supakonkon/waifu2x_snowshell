@@ -107,7 +107,7 @@ std::wstring Verdict(const Item& i) {
 
 std::wstring CompareText(const Item& i) {
     const std::wstring& s = i.comparison[L"state"].text;
-    return s == L"best" ? L"高域が最も残る" : s == L"behind" ? L"高域で劣る" : s == L"equal" ? L"実質同等" : s == L"undecided" ? L"未確定" : s == L"alone" ? L"比較相手なし" : L"";
+    return s == L"best" ? L"高域が最も残る" : s == L"behind" ? L"高域で劣る" : s == L"equal" ? L"実効帯域同等" : s == L"undecided" ? L"未確定" : s == L"alone" ? L"比較相手なし" : L"";
 }
 
 std::wstring Cell(const Item& i, int column) {
