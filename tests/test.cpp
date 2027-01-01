@@ -555,8 +555,8 @@ void Convert(const std::wstring& dir, const std::wstring& what) {
             printf("     pc  %s\n     nas %s\n     farthest from the original pixels: pc %d, nas %d\n", properties(c).c_str(), properties(d).c_str(), Farthest(a, c), Farthest(a, d));
             Expect(results[0].converter == L"NAS" && properties(c) == properties(d) && properties(d).find("10bit yuv1 range1") == 0 && Farthest(a, d) <= 12, "worker: avif is 10 bit 4:4:4 like on the pc");
             const size_t webp = Bytes(b), avif = Bytes(d);
-            one(Format::Smaller, true); const std::wstring& kept = results[0].saved;
-            Expect(results[0].converter == L"NAS" && kept == (webp < avif ? L"WebP " + FileSize(webp) + L"（AVIFは" + FileSize(avif) : L"AVIF " + FileSize(avif) + L"（WebPは" + FileSize(webp)) + L"）" && List(inbox).empty(), "worker: smaller keeps the smaller one, nothing left in the inbox");
+            one(Format::Smaller, true); const std::wstring& kept = results[0].saved; auto left = List(inbox); left.erase(std::remove(left.begin(), left.end(), L"~keep"), left.end()); const bool nothing = left.empty();   // ~keepはワーカーの目印
+            Expect(results[0].converter == L"NAS" && kept == (webp < avif ? L"WebP " + FileSize(webp) + L"（AVIFは" + FileSize(avif) : L"AVIF " + FileSize(avif) + L"（WebPは" + FileSize(webp)) + L"）" && nothing, "worker: smaller keeps the smaller one, nothing left in the inbox");
         }
         return;
     }

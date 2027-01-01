@@ -27,6 +27,8 @@ void WritePixels(const std::wstring& png, Size size, const std::vector<BYTE>& pi
 Saved SaveFinal(const std::wstring& in, const std::wstring& out, Size size, Format format, const std::wstring& source, const std::atomic<bool>* cancel = nullptr);
 // 長辺がedgeに収まる縮小画像。白地に重ねた32bit BGRを返す。
 std::vector<BYTE> Thumbnail(const std::wstring& path, unsigned edge, Size& size);
+// 切り抜いたあとの、透明な部分の仕上げ。設定は番号で保存しているので、追加は末尾に
+enum class Finish { Keep, Hard, Fill };   // そのまま、半透明をなくす、色で塗りつぶす
 // 前景ほど白いマスクで切り抜く。縁の半透明の画素からは、背景の色を抜く。元からの透明は残す。
-void CutOut(const std::wstring& image, const std::wstring& mask, const std::wstring& png);
+void CutOut(const std::wstring& image, const std::wstring& mask, const std::wstring& png, Finish finish = Finish::Keep, COLORREF color = 0);
 bool IsBlack(const std::wstring& path, int threshold);

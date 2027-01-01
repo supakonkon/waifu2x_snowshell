@@ -1,37 +1,26 @@
+== 切り抜きと仕上げの画素
+ok   両端の半端な値が255と0に揃う
+ok   間は段差なくつながる
+ok   元からの透明が残る
+ok   不透明な画素の色は変わらない
+ok   完全透過は、透明と不透明だけになる
+ok   塗りつぶしは、透明な所が指定の色になり、透明がなくなる
+ok   塗りつぶしの縁は、色が混ざる
+0 failure(s)
+
 == このPC（Wine。使えるGPUがないため、すべてCPU）
-ok   絵_cut-toonout.webp 22秒 透明47% WebP 238KB 装置=CPU 使えるGPUが見つかりません
-ok   絵_cut-birefnet.webp 24秒 透明47% WebP 229KB 装置=CPU 使えるGPUが見つかりません
-ok   絵_cut-birefnet-lite.webp 7秒 透明47% WebP 229KB 装置=CPU 使えるGPUが見つかりません
-ok   絵_cut-rmbg2.webp 23秒 透明47% WebP 230KB 装置=CPU 使えるGPUが見つかりません
-ok   絵_cut-ben3.webp 12秒 透明49% WebP 225KB 装置=CPU 使えるGPUが見つかりません
-ok   絵_cut-birefnet-lite_4.png 8秒 透明47% PNG 368KB 装置=CPU このモデルをGPUで動かせないため、CPUで処理：エンジンが異常終了（1）：Initializing backend... Error: Failed to initialize backend, no suitable device available
-ok   絵_cut-birefnet-lite_5.png 8秒 透明47% PNG 368KB 装置=CPU このモデルをGPUで動かせないため、CPUで処理：エンジンが異常終了（1）：Initializing backend... Error: Failed to initialize backend, no suitable device available
-ok   残りもCPUで処理する
-ok   絵_cut-ben3.png 11秒 透明49% PNG 363KB 装置=CPU このモデルをGPUで動かせないため、CPUで処理：エンジンが異常終了（1）：DirectMLからGPUが見えません
-ok   絵_cut-ben3_1.png 11秒 透明49% PNG 363KB 装置=CPU このモデルをGPUで動かせないため、CPUで処理：エンジンが異常終了（1）：DirectMLからGPUが見えません
+ok   絵_cut-toonout.webp 22秒 透明47% 不透明50% WebP 223KB 装置=CPU 使えるGPUが見つかりません
+ok   絵_cut-birefnet.webp 22秒 透明47% 不透明49% WebP 223KB 装置=CPU 使えるGPUが見つかりません
+ok   絵_cut-birefnet_1.png 22秒 透明47% 不透明49% PNG 365KB 装置=CPU このモデルをGPUで動かせないため、CPUで処理：エンジンが異常終了（1）：Initializing backend... Error: Failed to initialize backend, no suitable device available
+ok   絵_cut-birefnet_2.png 25秒 透明47% 不透明49% PNG 365KB 装置=CPU このモデルをGPUで動かせないため、CPUで処理：エンジンが異常終了（1）：Initializing backend... Error: Failed to initialize backend, no suitable device available
 ok   残りもCPUで処理する
 0 failure(s)
 
-== NASのGPU（worker-python 1.12のworker.pyを、NASのRadeonで動かしたもの）
-ok   photo_cut-toonout_1.png 9秒 透明29% PNG 561KB 装置=NASのGPU 
-ok   a_cut-toonout.png 9秒 透明60% PNG 119KB 装置=NASのGPU 
-ok   photo_cut-birefnet_1.png 8秒 透明26% PNG 556KB 装置=NASのGPU 
-ok   a_cut-birefnet.png 9秒 透明60% PNG 72KB 装置=NASのGPU 
-ok   photo_cut-birefnet-lite_1.png 5秒 透明26% PNG 555KB 装置=NASのGPU 
-ok   a_cut-birefnet-lite_2.png 4秒 透明60% PNG 68KB 装置=NASのGPU 
-ok   photo_cut-rmbg2_1.png 8秒 透明26% PNG 563KB 装置=NASのGPU 
-ok   a_cut-rmbg2.png 9秒 透明60% PNG 86KB 装置=NASのGPU 
-ok   photo_cut-ben3_1.png 8秒 透明28% PNG 542KB 装置=NASのGPU 
-ok   a_cut-ben3.png 9秒 透明60% PNG 57KB 装置=NASのGPU 
-ok   PCのGPUには触らない
-0 failure(s)
-
-== NASのGPUが見えないとき（CPU 5個分）
-ok   photo_cut-toonout_3.png 23秒 透明29% PNG 562KB 装置=NASのCPU NASのGPUで動かせないため、CPUで処理：Initializing backend... Error: Failed to initialize backend, no suitable device available
-ok   photo_cut-birefnet_3.png 22秒 透明26% PNG 556KB 装置=NASのCPU NASのGPUで動かせないため、CPUで処理：Initializing backend... Error: Failed to initialize backend, no suitable device available
-ok   photo_cut-birefnet-lite_3.png 9秒 透明26% PNG 555KB 装置=NASのCPU NASのGPUで動かせないため、CPUで処理：Initializing backend... Error: Failed to initialize backend, no suitable device available
-ok   photo_cut-rmbg2_2.png 21秒 透明26% PNG 562KB 装置=NASのCPU NASのGPUで動かせないため、CPUで処理：Initializing backend... Error: Failed to initialize backend, no suitable device available
-ok   photo_cut-ben3_2.png 14秒 透明28% PNG 542KB 装置=NASのCPU NASのGPUで動かせないため、CPUで処理：onnxruntime.capi.onnxruntime_pybind11_state.EPFail: [ONNXRuntimeError] : 11 : EP_FAIL : /onnxruntime_src/onnxruntime/core/session/plugin_ep/ep_plugin_provider_interfaces.cc:393 virtual std::unique_ptr
+== NASのGPU（worker-python 1.13のworker.pyを、NASのRadeonで動かしたもの）
+ok   photo_cut-toonout.png 9秒 透明29% 不透明68% PNG 528KB 装置=NASのGPU 
+ok   絵_cut-toonout.png 8秒 透明47% 不透明50% PNG 364KB 装置=NASのGPU 
+ok   photo_cut-birefnet.png 10秒 透明26% 不透明66% PNG 547KB 装置=NASのGPU 
+ok   絵_cut-birefnet.png 8秒 透明47% 不透明49% PNG 365KB 装置=NASのGPU 
 ok   PCのGPUには触らない
 0 failure(s)
 

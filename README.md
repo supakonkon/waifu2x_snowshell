@@ -66,7 +66,15 @@ GTX 1050 TiのWindows PCでは、GPUとCPUの全アルゴリズムが成功し�
 
 ## 透過
 
-「透過」のタブで、モデルと実行する場所を選んで「透過開始」を押す。大きさは変えず、`名前_cut-モデル.png` の形で保存する。フォルダーごと入れた画像は `フォルダー名_cutout\` に置く。JPEGを選んでいても、透明を持てるPNGで保存する。
+「透過」のタブで、モデルと実行する場所を選んで「透過開始」を押す。大きさは変えず、`名前_cut-モデル.png` の形で保存する（完全透過は `-hard`、塗りつぶしは `-ffffff` のように色を足す）。フォルダーごと入れた画像は `フォルダー名_cutout\` に置く。JPEGを選んでいても、塗りつぶしのとき以外は、透明を持てるPNGで保存する。
+
+| 透明な部分 | 仕上がり |
+|---|---|
+| そのまま | 縁の半透明を残す |
+| 完全透過 | 半透明をなくし、不透明度50%を境に、透明か不透明のどちらかにする |
+| 塗りつぶし | 選んだ色を背景にする。透明はなくなる |
+
+拡大が終わると、一覧の画像は拡大後の画像に入れ替わる。そのまま「透過」のタブで続けられる。
 
 実行する場所は、このPC（GPUを使い、動かなければCPU）かNAS（`worker-python` 1.12以降。NASのGPUを使い、動かなければCPU。NASが使えなければこのPC）。モデルごとの特徴、速さ、出所は [docs/cutout.md](docs/cutout.md)。
 
@@ -79,7 +87,7 @@ GTX 1050 TiのWindows PCでは、GPUとCPUの全アルゴリズムが成功し�
 - `engines/waifu2x/` ← [waifu2x-ncnn-vulkan 20250915](https://github.com/nihui/waifu2x-ncnn-vulkan/releases/tag/20250915)（ZIPのSHA-256: `7425be94b94e4c8f37a1e433ac0e0100c43790e2c37418f4b65d8235adfbdc87`）
 - `engines/realcugan/` ← [realcugan-ncnn-vulkan 20220728](https://github.com/nihui/realcugan-ncnn-vulkan/releases/tag/20220728)（ZIPのSHA-256: `c6e08d46c11704b1e3a1ada9ddd591cb5005f52f132136c8633ba25def400e01`）
 - `engines/realcugan/models-nose-animesharpv4/` ← `tools/animesharpv4.py` の出力（[手順とSHA-256](docs/animesharpv4.md)）
-- `engines/cutout-ggml/`、`engines/cutout-onnx/`、`engines/cutout-models/` ← [docs/cutout.md](docs/cutout.md)
+- `engines/cutout-ggml/`、`engines/cutout-models/` ← [docs/cutout.md](docs/cutout.md)
 - `engines/realesrgan/` ← [Real-ESRGAN v0.2.5.0](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0) の `realesrgan-ncnn-vulkan-20220424-windows.zip` から、exe・`vcomp140.dll`・`models`（ZIPのSHA-256: `abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d`）
 - `cpu/` ← CPU処理用。`build/cpu/` の中身に、次の公式配布物のexeと `vcomp140.dll` を足す。モデルは `engines/` のものを使う
   - `waifu2x-ncnn-vulkan.exe` と `vcomp140.dll` ← [waifu2x-ncnn-vulkan 20220728](https://github.com/nihui/waifu2x-ncnn-vulkan/releases/tag/20220728)（ZIPのSHA-256: `3f60ba0b26763c602cb75178c2051bf0c46f3cc9d13975a052a902773988a34b`）。20250915はCPU処理で異常終了するため

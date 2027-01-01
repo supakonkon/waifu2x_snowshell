@@ -19,13 +19,10 @@
 | `libaom.txt` | 本体に入っているlibaomと、その同梱物 | submodule `third_party/aom` |
 | `llvm-openmp.txt` | `cpu/libomp.dll` と、自作のexeに入っているlibc++、libunwind、compiler-rt | llvm-mingwの `LICENSE.TXT` |
 | `vision.cpp.txt` | `engines/cutout-ggml/`（MIT） | 公式配布物の `LICENSE` |
-| `onnxruntime.txt` | `engines/cutout-onnx/onnxruntime.dll`（MIT。第三者の分を含む） | NuGetの `Microsoft.ML.OnnxRuntime.DirectML` 1.24.4 |
-| `directml.txt` | `engines/cutout-onnx/DirectML.dll`（Microsoftのライセンス） | NuGetの `Microsoft.AI.DirectML` 1.15.4 |
-| `dinov3.txt` | `engines/cutout-models/ben3.onnx` に含まれるDINOv3 | [facebookresearch/dinov3 `6876159`](https://github.com/facebookresearch/dinov3/blob/6876159a11b4df116f30f667f8c9888617df0751/LICENSE.md) |
 | `mingw-w64.txt` | 自作のexeと `cpu/libomp.dll` に入っているMinGW-w64のランタイム | llvm-mingwの `COPYING.MinGW-w64-runtime.txt` |
 
 - 透過のモデルの出所とライセンスは、`engines/cutout-models/LICENSES.txt`。
-- 「自作のexe」と「本体」は、`snowshell-lite.exe`、`gpu-check.exe`、`cpu/realesrgan-cpu.exe`、`engines/cutout-onnx/cutout-onnx.exe`。
+- 「自作のexe」と「本体」は、`snowshell-lite.exe`、`gpu-check.exe`、`cpu/realesrgan-cpu.exe`。
 - Snowshell Lite自身と派生元（MIT）は、ZIPのいちばん上の `LICENSE`。
 - waifu2x-ncnn-vulkanとrealcugan-ncnn-vulkanのexe（MIT、nihui）は、公式配布物に付いている `engines/waifu2x/LICENSE` と `engines/realcugan/LICENSE`。`cpu/` にある同名のexeも同じ文書。
 - `vcomp140.dll` は、公式配布物に付いているMicrosoftのVisual C++ランタイム。ライセンス文は付いていない。

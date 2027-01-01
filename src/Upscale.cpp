@@ -277,7 +277,7 @@ std::wstring EnginePath(const Algorithm& a, bool cpu) {
     return AppFolder() + (cpu ? L"\\cpu\\" : L"\\engines\\" + std::wstring(a.engine) + L"\\") + (cpu && a.esrgan() ? L"realesrgan-cpu.exe" : a.exe);
 }
 
-std::wstring EnginePath(const Cutter& c) { return AppFolder() + (c.onnx() ? L"\\engines\\cutout-onnx\\cutout-onnx.exe" : L"\\engines\\cutout-ggml\\vision-cli.exe"); }
+std::wstring CutoutPath() { return AppFolder() + L"\\engines\\cutout-ggml\\vision-cli.exe"; }
 std::wstring ModelPath(const Cutter& c) { return AppFolder() + L"\\engines\\cutout-models\\" + c.model; }
 
 void CheckWritable(const std::wstring& folder) {
@@ -341,7 +341,7 @@ Upscaled Cut(const Job& job, const Settings& s, const std::atomic<bool>& cancel,
     const auto folder = std::make_shared<WorkFolder>();
     done.folder = folder;
     done.name = folder->path.substr(folder->path.find_last_of(L'\\') + 1);
-    done.alpha = true;
+    done.alpha = s.finish != Finish::Fill;
     status(L"準備中");
     Result& result = done.result;
     const std::wstring in = folder->path + L"\\0.png", mask = folder->path + L"\\mask.png";
@@ -353,7 +353,7 @@ Upscaled Cut(const Job& job, const Settings& s, const std::atomic<bool>& cancel,
         try {
             const Masked masked = NasMask(batch.cutNas, in, mask, ReadSize(in), c.model, cancel);
             status(L"切り抜き中");
-            CutOut(in, mask, done.png);
+            CutOut(in, mask, done.png, s.finish, s.color);
             result.cpu = masked.cpu;
             result.note = masked.note;
             result.device = masked.cpu ? L"NASのCPU" : L"NASのGPU";
@@ -373,10 +373,8 @@ Upscaled Cut(const Job& job, const Settings& s, const std::atomic<bool>& cancel,
     for (std::wstring gpuError;;) {
         status(result.cpu ? L"CPU 透過中" : L"透過中");
         try {
-            const std::wstring files = L"-i \"" + in + L"\" -o \"" + mask + L"\" -m \"" + ModelPath(c) + L"\"";
             DeleteFileW(mask.c_str());
-            RunEngine(EnginePath(c), c.onnx() ? files + L" -g \"" + (result.cpu ? L"-1" : batch.gpu.name) + L"\"" : L"birefnet " + files + L" -b " + (result.cpu ? L"cpu" : L"gpu"),
-                cancel, [](const std::wstring&) {});
+            RunEngine(CutoutPath(), L"birefnet -i \"" + in + L"\" -o \"" + mask + L"\" -m \"" + ModelPath(c) + L"\" -b " + (result.cpu ? L"cpu" : L"gpu"), cancel, [](const std::wstring&) {});
             ReadSize(mask);   // 書けていなければここで失敗する
             break;
         } catch (const ImageError& e) {
@@ -390,7 +388,7 @@ Upscaled Cut(const Job& job, const Settings& s, const std::atomic<bool>& cancel,
     }
     if (cancel) throw Cancelled{};
     status(L"切り抜き中");
-    CutOut(in, mask, done.png);
+    CutOut(in, mask, done.png, s.finish, s.color);
     result.device = result.cpu ? L"CPU" : batch.gpu.name;
     if (s.cutOnNas) result.note += (result.note.empty() ? L"" : L"\n") + batch.cutNas.detail;
     return done;
@@ -513,8 +511,15 @@ Result Save(const Upscaled& image, const Job& job, const Settings& s, const std:
     if (result.converter != L"NAS") saved = SaveFinal(image.png, temporary.path, out, format, job.input, &cancel);
     if (cancel) throw Cancelled{};
     result.saved = saved.note;
+    std::wstring cutTag;
+    if (s.cutout) {
+        cutTag = L"cut-" + std::wstring(Cutters().at(s.cutter).tag);
+        wchar_t color[8];
+        swprintf(color, 8, L"-%02x%02x%02x", GetRValue(s.color), GetGValue(s.color), GetBValue(s.color));
+        if (s.finish != Finish::Keep) cutTag += s.finish == Finish::Hard ? L"-hard" : color;
+    }
     const std::wstring label = s.target.by == ByScale ? L"x" + Number(s.target.value) : s.target.by == ByMegapixel ? Number(s.target.value) + L"mp" : (s.target.by == ByShortEdge ? L"short" : L"") + Number(s.target.value) + L"px";
-    result.path = Publish(temporary.path, folder + L"\\" + name + L"_" + (s.cutout ? L"cut-" + std::wstring(Cutters().at(s.cutter).tag) : Algorithms().at(s.algorithm).tag + (L"_" + label)), saved.format == Format::Jpeg ? L".jpg" : saved.format == Format::Webp ? L".webp" : saved.format == Format::Avif ? L".avif" : L".png");
+    result.path = Publish(temporary.path, folder + L"\\" + name + L"_" + (s.cutout ? cutTag : Algorithms().at(s.algorithm).tag + (L"_" + label)), saved.format == Format::Jpeg ? L".jpg" : saved.format == Format::Webp ? L".webp" : saved.format == Format::Avif ? L".avif" : L".png");
     temporary.path.clear();
     return result;
 }

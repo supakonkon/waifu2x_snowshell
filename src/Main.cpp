@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <commctrl.h>
+#include <commdlg.h>
 #include <shellapi.h>
 #include <cwchar>
 #include <condition_variable>
@@ -9,15 +10,15 @@
 #include "Upscale.h"
 
 namespace {
-enum { ID_LIST = 100, ID_ALGORITHM, ID_NOISE, ID_TTA, ID_VALUE, ID_FORMAT, ID_START, ID_STOP, ID_CLEAR, ID_PROGRESS, ID_STATUS, ID_DEVICE, ID_COUNT, ID_PROS, ID_CONS, ID_UNIT, ID_NOISE_LABEL, ID_FORMAT_LABEL, ID_CONVERT_LABEL, ID_HINT, ID_PLACE_LABEL, ID_TAB, ID_CUTTER, ID_SAME, ID_RUN_LABEL, ID_RUN_HINT,
-    ID_HEADING = 200, ID_LINE = 210, ID_BY = 220, ID_PLACE = 230, ID_CONVERT = 240, ID_RUN = 250 };   // 見出し3つ、線3本、指定方法（ByScaleなどを足す）、保存先2つ（元画像と同じ、A:\\）、変換する場所2つ（このPC、NAS）、透過を実行する場所2つ（同じ）
+enum { ID_LIST = 100, ID_ALGORITHM, ID_NOISE, ID_TTA, ID_VALUE, ID_FORMAT, ID_START, ID_STOP, ID_CLEAR, ID_PROGRESS, ID_STATUS, ID_DEVICE, ID_COUNT, ID_PROS, ID_CONS, ID_UNIT, ID_NOISE_LABEL, ID_FORMAT_LABEL, ID_CONVERT_LABEL, ID_HINT, ID_PLACE_LABEL, ID_TAB, ID_CUTTER, ID_RUN_LABEL, ID_RUN_HINT, ID_COLOR, ID_FINISH_HINT,
+    ID_HEADING = 200, ID_LINE = 210, ID_BY = 220, ID_PLACE = 230, ID_CONVERT = 240, ID_RUN = 250, ID_FINISH = 260 };   // 見出し3つ、線3本、指定方法（ByScaleなどを足す）、保存先2つ（元画像と同じ、A:\\）、変換する場所2つ（このPC、NAS）、透過を実行する場所2つ（同じ）、透明な部分の仕上げ3つ（Finishを足す）
 const UINT WM_ITEM = WM_APP + 1, WM_FINISHED = WM_APP + 2, WM_THUMBNAIL = WM_APP + 3, WM_GPUS = WM_APP + 4, WM_DEVICE = WM_APP + 5, WM_CHOSEN = WM_APP + 6, WM_NAS = WM_APP + 7;
 const int Panel = 336, TipWidth = 330;   // 設定欄の幅と、強みと弱みの説明の最大幅（96dpi）
 const int Top = 12;   // 見出しをタブに替えて増えた高さ
 const int Edge = 150, CellW = 176, CellH = 200;   // 96dpiでの縮小画像とマスの大きさ
 
 struct Item { Job job; Size size; std::wstring output, status, detail; bool scaled = false, finished = false, failed = false, slow = false; unsigned id = 0; HBITMAP picture = nullptr; Size pictureSize; };
-struct Update { size_t index; std::wstring text; bool finished, failed; std::wstring detail; bool slow, scaled; };   // slowはGPUのはずがCPUになったもの
+struct Update { size_t index; std::wstring text; bool finished, failed; std::wstring detail; bool slow, scaled; std::wstring replace; };   // slowはGPUのはずがCPUになったもの。replaceは、一覧の画像と入れ替える拡大後の画像
 struct Picture { unsigned id; std::vector<BYTE> pixels; Size size; };
 
 const int SizeBys[] = {ByScale, ByLongEdge, ByShortEdge, ByMegapixel};
@@ -46,6 +47,8 @@ std::wstring ini;
 int sizeBy = ByScale;
 bool cutout = false;   // 「透過」のタブを開いている
 bool cutOnNas = false;   // 透過をNASで実行する
+int finish = 0;   // Finishの番号
+COLORREF fillColor = RGB(255, 255, 255), customColors[16];
 std::wstring values[] = {L"2", L"3840", L"2160", L"8"};   // 指定方法ごとの値。画面に出ている分は、切り替えと保存のときに入れる
 ULONGLONG switchedAt = 0;   // 「拡大開始」と「中止」が入れ替わった時刻
 HWND focusBefore;           // 処理中に無効になる欄にあったフォーカス
@@ -135,7 +138,7 @@ bool Convertible() { return NasCan((Format)Selected(ID_FORMAT)); }
 
 void RefreshControls() {
     const HWND focus = GetFocus();   // 部品を無効にすると失われるので、先に調べる
-    for (int id : std::initializer_list<int>{ID_TAB, ID_CUTTER, ID_SAME, ID_RUN_LABEL, ID_RUN, ID_RUN + 1, ID_ALGORITHM, ID_NOISE_LABEL, ID_NOISE, ID_TTA, ID_VALUE, ID_UNIT, ID_FORMAT_LABEL, ID_FORMAT, ID_CONVERT_LABEL, ID_PLACE_LABEL}) EnableWindow(Get(id), !running);
+    for (int id : std::initializer_list<int>{ID_TAB, ID_CUTTER, ID_COLOR, ID_FINISH, ID_FINISH + 1, ID_FINISH + 2, ID_RUN_LABEL, ID_RUN, ID_RUN + 1, ID_ALGORITHM, ID_NOISE_LABEL, ID_NOISE, ID_TTA, ID_VALUE, ID_UNIT, ID_FORMAT_LABEL, ID_FORMAT, ID_CONVERT_LABEL, ID_PLACE_LABEL}) EnableWindow(Get(id), !running);
     for (int i : {0, 1}) {   // PNGとJPEGはPCでしか保存しない
         EnableWindow(Get(ID_CONVERT + i), !running && Convertible());
         Check(ID_CONVERT + i, i == (onNas && Convertible()));
@@ -208,14 +211,61 @@ void FillNoise(int level) {
 // タブに合わせて、保存より上の部品を入れ替える
 void ShowTab() {
     cutout = TabCtrl_GetCurSel(Get(ID_TAB)) == 1;
-    for (int id : std::initializer_list<int>{ID_ALGORITHM, ID_NOISE_LABEL, ID_NOISE, ID_TTA, ID_LINE + 1, ID_HEADING + 1, ID_BY + ByScale, ID_BY + ByLongEdge, ID_BY + ByShortEdge, ID_BY + ByMegapixel, ID_VALUE, ID_UNIT})
+    for (int id : std::initializer_list<int>{ID_ALGORITHM, ID_NOISE_LABEL, ID_NOISE, ID_TTA, ID_BY + ByScale, ID_BY + ByLongEdge, ID_BY + ByShortEdge, ID_BY + ByMegapixel, ID_VALUE, ID_UNIT})
         ShowWindow(Get(id), cutout ? SW_HIDE : SW_SHOW);
-    for (int id : std::initializer_list<int>{ID_CUTTER, ID_SAME, ID_RUN_LABEL, ID_RUN, ID_RUN + 1, ID_RUN_HINT}) ShowWindow(Get(id), cutout ? SW_SHOW : SW_HIDE);
+    for (int id : std::initializer_list<int>{ID_CUTTER, ID_RUN_LABEL, ID_RUN, ID_RUN + 1, ID_RUN_HINT, ID_FINISH, ID_FINISH + 1, ID_FINISH + 2, ID_FINISH_HINT}) ShowWindow(Get(id), cutout ? SW_SHOW : SW_HIDE);
+    ShowWindow(Get(ID_COLOR), cutout && finish == (int)Finish::Fill ? SW_SHOW : SW_HIDE);
+    SetWindowTextW(Get(ID_HEADING + 1), cutout ? L"透明な部分" : L"大きさ");
     SetWindowTextW(Get(ID_START), cutout ? L"透過開始" : L"拡大開始");
     ShowSummary();
     RefreshSizes();
     nasFailure.reset();   // 前のタブの話を残さない
     PreviewDevice();
+}
+
+// 透明な部分の仕上げ。色の欄は、塗りつぶすときだけ出す
+void SetFinish(int which) {
+    finish = which;
+    for (int i : {0, 1, 2}) Check(ID_FINISH + i, i == which);
+    const wchar_t* hints[] = {L"縁の半透明を残す", L"半透明をなくし、透明か不透明のどちらかにする", L"を背景にする"};
+    const bool fill = which == (int)Finish::Fill;
+    SetWindowTextW(Get(ID_FINISH_HINT), hints[which]);
+    RECT r;
+    GetClientRect(window, &r);
+    MoveWindow(Get(ID_FINISH_HINT), r.right - Px(Panel) + Px(fill ? 144 : 16), Px(Top + 270), Px(fill ? 176 : 304), Px(26), TRUE);
+    ShowWindow(Get(ID_COLOR), cutout && fill ? SW_SHOW : SW_HIDE);
+}
+
+void ChooseFill() {
+    CHOOSECOLORW c = {};
+    c.lStructSize = sizeof(c);
+    c.hwndOwner = window;
+    c.rgbResult = fillColor;
+    c.lpCustColors = customColors;
+    c.Flags = CC_RGBINIT | CC_FULLOPEN;
+    if (!ChooseColorW(&c)) return;
+    fillColor = c.rgbResult;
+    InvalidateRect(Get(ID_COLOR), nullptr, TRUE);
+}
+
+// 色の見本と、16進の値
+void DrawColor(const DRAWITEMSTRUCT& d) {
+    RECT r = d.rcItem;
+    DrawFrameControl(d.hDC, &r, DFC_BUTTON, DFCS_BUTTONPUSH | (d.itemState & ODS_SELECTED ? DFCS_PUSHED : 0));
+    RECT swatch = {r.left + Px(6), r.top + Px(6), r.left + Px(34), r.bottom - Px(6)};
+    HBRUSH brush = CreateSolidBrush(fillColor);
+    FillRect(d.hDC, &swatch, brush);
+    DeleteObject(brush);
+    FrameRect(d.hDC, &swatch, (HBRUSH)GetStockObject(GRAY_BRUSH));
+    wchar_t text[8];
+    swprintf(text, 8, L"#%02X%02X%02X", GetRValue(fillColor), GetGValue(fillColor), GetBValue(fillColor));
+    HGDIOBJ old = SelectObject(d.hDC, font);
+    SetBkMode(d.hDC, TRANSPARENT);
+    SetTextColor(d.hDC, GetSysColor(d.itemState & ODS_DISABLED ? COLOR_GRAYTEXT : COLOR_BTNTEXT));
+    RECT line = {swatch.right + Px(8), r.top, r.right, r.bottom};
+    DrawTextW(d.hDC, text, -1, &line, DT_SINGLELINE | DT_VCENTER);
+    SelectObject(d.hDC, old);
+    if (d.itemState & ODS_FOCUS && !(d.itemState & ODS_NOFOCUSRECT)) { InflateRect(&r, -Px(3), -Px(3)); DrawFocusRect(d.hDC, &r); }
 }
 
 void SetRun(bool nas) {
@@ -349,6 +399,25 @@ void AddFolder(const std::wstring& path, const std::wstring& root, unsigned& bad
     FindClose(find);
 }
 
+// 拡大した画像を、一覧の元画像と入れ替える。続けて透過できる
+void Replace(Item& item, const std::wstring& path) {
+    Size size;
+    try { size = ReadSize(path); }
+    catch (const ImageError&) { return; }
+    const auto parent = [](const std::wstring& s) { return s.substr(0, s.find_last_of(L'\\')); };
+    if (!item.job.folder.empty()) {   // フォルダーの中の構造は、拡大前と同じ
+        const size_t inside = parent(item.job.input).size() - item.job.folder.size();
+        const std::wstring now = parent(path);
+        item.job.folder = now.substr(0, now.size() - inside);
+    }
+    item.job.input = path;
+    item.size = size;
+    item.output.clear();
+    item.id = ++nextId;   // 作りかけの、元画像の縮小画像を受け取らない
+    { std::lock_guard<std::mutex> hold(lock); wanted.push_back({item.id, path}); }
+    wake.notify_one();
+}
+
 void AddPaths(const std::vector<std::wstring>& paths) {
     if (running) { Status(L"処理中は追加できません"); return; }
     if (paths.empty()) return;
@@ -375,8 +444,8 @@ void AddPaths(const std::vector<std::wstring>& paths) {
     Status(bad ? excluded : L"", bad ? excluded : L"");
 }
 
-void Post(size_t index, const std::wstring& text, bool finished, bool failed = false, const std::wstring& detail = L"", bool slow = false, bool scaled = false) {
-    auto* u = new Update{index, text, finished, failed, detail, slow, scaled};
+void Post(size_t index, const std::wstring& text, bool finished, bool failed = false, const std::wstring& detail = L"", bool slow = false, bool scaled = false, const std::wstring& replace = L"") {
+    auto* u = new Update{index, text, finished, failed, detail, slow, scaled, replace};
     if (!PostMessageW(window, WM_ITEM, 0, (LPARAM)u)) delete u;
 }
 
@@ -385,6 +454,8 @@ void Start() {
     s.cutout = cutout;
     s.cutter = (size_t)Selected(ID_CUTTER);
     s.cutOnNas = cutOnNas;
+    s.finish = (Finish)finish;
+    s.color = fillColor;
     s.algorithm = (size_t)Selected(ID_ALGORITHM);
     s.noise = NoiseLevel();
     s.tta = Checked(ID_TTA);
@@ -395,7 +466,7 @@ void Start() {
         return;
     }
     for (bool cpu : {false, true}) {   // 途中でCPUに切り替わることもあるので両方要る。透過では、実行ファイルとモデルを見る
-        const std::wstring exe = !cutout ? EnginePath(Algorithms()[s.algorithm], cpu) : cpu ? ModelPath(Cutters()[s.cutter]) : EnginePath(Cutters()[s.cutter]);
+        const std::wstring exe = !cutout ? EnginePath(Algorithms()[s.algorithm], cpu) : cpu ? ModelPath(Cutters()[s.cutter]) : CutoutPath();
         if (GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES) continue;
         MessageBoxW(window, (L"エンジンが見つかりません。\n" + exe).c_str(), L"Snowshell Lite", MB_ICONERROR);
         return;
@@ -453,7 +524,7 @@ void Start() {
                 const size_t other = r->saved.find(L'（');   // 小さい方を選んだときの、もう一方
                 std::wstring detail = (other == std::wstring::npos ? L"" : r->saved + L"\n") + (s.cutout ? L"透過：" : L"拡大：") + r->device + (r->note.empty() ? L"" : L"\n" + r->note);
                 if (!r->converter.empty()) detail += L"\n変換：" + r->converter + (r->converterNote.empty() ? L"" : L"\n" + r->converterNote);
-                Post(i, L"完了 " + r->saved.substr(0, other) + (r->converter.empty() ? L"" : L"（" + r->converter + L"）"), true, false, detail, r->cpu);
+                Post(i, L"完了 " + r->saved.substr(0, other) + (r->converter.empty() ? L"" : L"（" + r->converter + L"）"), true, false, detail, r->cpu, false, s.cutout ? L"" : r->path);
                 break;
             }
             case State::Failed:
@@ -569,7 +640,10 @@ void Load() {
     const int cutter = number(L"cutter", 0);
     SendMessageW(Get(ID_CUTTER), CB_SETCURSEL, cutter >= 0 && cutter < (int)Cutters().size() ? cutter : 0, 0);
     TabCtrl_SetCurSel(Get(ID_TAB), number(L"tab", 0) == 1);
+    const int color = number(L"fill_color", 0xffffff);
+    fillColor = RGB(color >> 16 & 255, color >> 8 & 255, color & 255);
     SetRun(number(L"cut_nas", 0) == 1);
+    SetFinish(std::min(2u, (unsigned)number(L"finish", 0)));
     ShowTab();
 }
 
@@ -588,6 +662,8 @@ void SaveSettings() {
     put(L"place", Checked(ID_PLACE + 1) ? L"1" : L"0");
     put(L"nas", onNas ? L"1" : L"0");
     put(L"cutter", std::to_wstring(Selected(ID_CUTTER)));
+    put(L"finish", std::to_wstring(finish));
+    put(L"fill_color", std::to_wstring(GetRValue(fillColor) << 16 | GetGValue(fillColor) << 8 | GetBValue(fillColor)));
     put(L"cut_nas", cutOnNas ? L"1" : L"0");
     put(L"tab", cutout ? L"1" : L"0");
     WritePrivateProfileStringW(L"settings", L"gpu", nullptr, ini.c_str());   // 装置を選べたころの設定は使わない
@@ -635,7 +711,11 @@ void Create() {
     Add(L"BUTTON", L"このPC", BS_AUTORADIOBUTTON | BS_PUSHLIKE | WS_GROUP | WS_TABSTOP, ID_RUN);
     Add(L"BUTTON", L"NAS", BS_AUTORADIOBUTTON | BS_PUSHLIKE, ID_RUN + 1);
     Add(L"STATIC", L"", label, ID_RUN_HINT);
-    Add(L"STATIC", L"大きさは元画像のまま", label, ID_SAME);
+    Add(L"BUTTON", L"そのまま", BS_AUTORADIOBUTTON | BS_PUSHLIKE | WS_GROUP | WS_TABSTOP, ID_FINISH);
+    Add(L"BUTTON", L"完全透過", BS_AUTORADIOBUTTON | BS_PUSHLIKE, ID_FINISH + 1);
+    Add(L"BUTTON", L"塗りつぶし", BS_AUTORADIOBUTTON | BS_PUSHLIKE, ID_FINISH + 2);
+    Add(L"BUTTON", L"塗りつぶす色", BS_OWNERDRAW | WS_TABSTOP | WS_GROUP, ID_COLOR);
+    Add(L"STATIC", L"", label, ID_FINISH_HINT);
     Add(L"STATIC", L"ノイズ除去", label, ID_NOISE_LABEL);
     Add(L"COMBOBOX", L"", drop, ID_NOISE);
     Add(L"BUTTON", L"高品質（TTA・約8倍の時間）", BS_AUTOCHECKBOX | WS_TABSTOP, ID_TTA);
@@ -701,7 +781,9 @@ void Layout() {
     set(ID_RUN_LABEL, 16, Top + 120, 88, 30);
     for (int i : {0, 1}) set(ID_RUN + i, 112 + 104 * i, Top + 120, 104, 30);
     set(ID_RUN_HINT, 112, Top + 152, 208, 18);
-    set(ID_SAME, 16, Top + 180, 304, 18);
+    for (int i : {0, 1, 2}) set(ID_FINISH + i, 16 + 101 * i, Top + 232, i < 2 ? 101 : 102, 30);
+    set(ID_COLOR, 16, Top + 270, 120, 26);
+    SetFinish(finish);
     set(ID_ALGORITHM, 16, Top + 44, 304, 300);
     set(ID_PROS, 16, Top + 74, 304, 18);
     set(ID_CONS, 16, Top + 92, 304, 18);
@@ -760,7 +842,7 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         if (id >= ID_LINE && id < ID_LINE + 3) return (LRESULT)GetSysColorBrush(COLOR_3DLIGHT);
         SetBkMode((HDC)wp, TRANSPARENT);
         if (id == ID_DEVICE) SetTextColor((HDC)wp, warnDevice || nasFailure ? Orange : Gray);
-        if (id == ID_PROS || id == ID_CONS || id == ID_HINT || id == ID_SAME || id == ID_RUN_HINT) SetTextColor((HDC)wp, Gray);
+        if (id == ID_PROS || id == ID_CONS || id == ID_HINT || id == ID_RUN_HINT || id == ID_FINISH_HINT) SetTextColor((HDC)wp, Gray);
         return (LRESULT)GetSysColorBrush(COLOR_BTNFACE);
     }
     case WM_DROPFILES: {
@@ -792,6 +874,12 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         case ID_FORMAT:
             if (HIWORD(wp) == CBN_SELCHANGE || HIWORD(wp) == CBN_CLOSEUP) PostMessageW(h, WM_CHOSEN, 0, 0);
             break;
+        case ID_FINISH: case ID_FINISH + 1: case ID_FINISH + 2:
+            if (!running) SetFinish(LOWORD(wp) - ID_FINISH);
+            break;
+        case ID_COLOR:
+            if (!running) ChooseFill();
+            break;
         case ID_RUN: case ID_RUN + 1:
             if (!running) SetRun(LOWORD(wp) == ID_RUN + 1);
             break;
@@ -818,6 +906,9 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         case ID_CLEAR: if (!running) { ClearItems(); RefreshControls(); Status(L""); } break;
         }
         return 0;
+    case WM_DRAWITEM:
+        if (wp == ID_COLOR) DrawColor(*(const DRAWITEMSTRUCT*)lp);
+        return TRUE;
     case WM_NOTIFY: {
         auto* n = (NMHDR*)lp;
         if (n->idFrom == ID_TAB && n->code == TCN_SELCHANGE) { HideTip(); ShowTab(); return 0; }
@@ -856,6 +947,7 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
         items[u->index].detail = u->detail;
         items[u->index].slow = u->slow;
         items[u->index].finished = u->finished;
+        if (!u->replace.empty()) Replace(items[u->index], u->replace);
         if (u->finished || items[u->index].scaled != scaled) ShowProgress();
         Redraw(u->index);
         return 0;
@@ -871,6 +963,7 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
             info.bmiHeader.biPlanes = 1;
             info.bmiHeader.biBitCount = 32;
             void* bits = nullptr;
+            if (items[i].picture) DeleteObject(items[i].picture);
             items[i].picture = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
             if (items[i].picture) memcpy(bits, p->pixels.data(), p->pixels.size());
             items[i].pictureSize = p->size;

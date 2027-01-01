@@ -700,15 +700,17 @@ void Blur(std::vector<float>& v, Size size, int r) {
 }
 }
 
-void CutOut(const std::wstring& path, const std::wstring& maskPath, const std::wstring& png) {
+void CutOut(const std::wstring& path, const std::wstring& maskPath, const std::wstring& png, Finish finish, COLORREF color) {
     Size size, other;
     auto pixels = ReadPixels(path, size);
     const std::wstring scaled = png + L".mask.png";
     SaveFinal(maskPath, scaled, size, Format::Png, maskPath);
-    const auto mask = ReadPixels(scaled, other);
+    auto mask = ReadPixels(scaled, other);
     DeleteFileW(scaled.c_str());
     const size_t count = (size_t)size.w * size.h;
     if (!(other == size) || mask.size() != pixels.size()) throw ImageError{L"マスクの大きさが合いません"};
+    // モデルは、はっきりした前景にも255ではなく254を、背景にも0でない小さな値を返す。両端の5段階を255と0に揃え、間はなだらかにつなぐ
+    for (BYTE& b : mask) b = (BYTE)(std::min(245, std::max(0, b - 5)) * 255 / 245);
     std::vector<float> alpha(count);
     for (size_t i = 0; i < count; ++i) alpha[i] = mask[i * 4] / 255.f;
     // 前景の色の推定（Blur-Fusion。BiRefNetの配布元と同じ方法と大きさ）。広い範囲で見当を付け、狭い範囲で直す
@@ -732,8 +734,15 @@ void CutOut(const std::wstring& path, const std::wstring& maskPath, const std::w
         for (size_t i = 0; i < count; ++i) if (mask[i * 4] != 255) pixels[i * 4 + c] = (BYTE)(front[i] * 255 + .5f);
     }
     for (size_t i = 0; i < count; ++i) {
-        pixels[i * 4 + 3] = (BYTE)(pixels[i * 4 + 3] * mask[i * 4] / 255);
-        if (!pixels[i * 4 + 3]) pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = 0;   // 見えない色を残さない
+        unsigned a = (pixels[i * 4 + 3] * mask[i * 4] + 127) / 255;
+        if (finish == Finish::Hard) a = a < 128 ? 0 : 255;
+        if (finish == Finish::Fill) {
+            const BYTE fill[] = {GetBValue(color), GetGValue(color), GetRValue(color)};
+            for (int c = 0; c < 3; ++c) pixels[i * 4 + c] = (BYTE)((pixels[i * 4 + c] * a + fill[c] * (255 - a) + 127) / 255);
+            a = 255;
+        }
+        pixels[i * 4 + 3] = (BYTE)a;
+        if (!a) pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = 0;   // 見えない色を残さない
     }
-    WritePixels(png, size, pixels, true);
+    WritePixels(png, size, pixels, finish != Finish::Fill);
 }

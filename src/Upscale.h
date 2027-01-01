@@ -9,6 +9,8 @@
 struct Settings {
     bool cutout = false;    // 拡大せず、背景を透過する
     size_t cutter = 0;
+    Finish finish = Finish::Keep;
+    COLORREF color = RGB(255, 255, 255);   // 塗りつぶす色
     bool cutOnNas = false;  // 透過をNASで行う
     size_t algorithm = 0;
     int noise = 0;
@@ -50,7 +52,7 @@ struct Result {
 
 std::wstring AppFolder();
 std::wstring EnginePath(const Algorithm& a, bool cpu);
-std::wstring EnginePath(const Cutter& c);
+std::wstring CutoutPath();
 std::wstring ModelPath(const Cutter& c);
 // aのエンジンから見えるGPU。番号はそのエンジンの指定に使える。cancelが立つとCancelledを投げる。
 std::vector<Gpu> ListGpus(const Algorithm& a, const std::atomic<bool>& cancel);

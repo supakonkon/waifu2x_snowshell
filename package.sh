@@ -17,9 +17,6 @@ S
 (cd "$cutout" && sha256sum -c) <<S
 0ee521ea2a66d84f5f2b0196acaace8d2c3081bec49d725efe774f3465687689  BiRefNet-ToonOut-F16.gguf
 5d5fd824c8fb2c1a65fc4345458b2e78777d949418385ea7bba5a9f104364d77  BiRefNet-F16.gguf
-7b5397a2c98d66677f8f74317774bbeac49dbb321b8a3dc744af913db71d4fa5  BiRefNet-lite-F16.gguf
-52cbb52d10c3834418c20b9afacfc1a1089cb14581a2e5e3cb88bc6483aa5a5f  RMBG-2.0-F16.gguf
-798ff57f5cd8eef08eb8475f663369644ace44af14e2f3f261146e2322379af2  ben3.onnx
 S
 (cd "$sharp" && sha256sum -c) <<S
 cce47a86dc4c14ef4bbb755d0d9b943e5e4c84657e3468b55dfd5f91884e8ca2  up2x-no-denoise.param
@@ -38,14 +35,10 @@ cp -r "$work"/realcugan-ncnn-vulkan-20220728/* "$out/engines/realcugan"
 mkdir "$out/engines/realcugan/models-nose-animesharpv4"
 cp "$sharp/up2x-no-denoise.param" "$sharp/up2x-no-denoise.bin" "$out/engines/realcugan/models-nose-animesharpv4/"
 cp -r "$work"/realesrgan-ncnn-vulkan-20220424/realesrgan-ncnn-vulkan.exe "$work"/realesrgan-ncnn-vulkan-20220424/vcomp140.dll "$work"/realesrgan-ncnn-vulkan-20220424/models "$out/engines/realesrgan/"
-mkdir "$out/engines/cutout-ggml" "$out/engines/cutout-onnx" "$out/engines/cutout-models"
+mkdir "$out/engines/cutout-ggml" "$out/engines/cutout-models"
 unzip -q -j "$zips/visioncpp-windows-x64-0.3.0.zip" 'bin/*' -d "$out/engines/cutout-ggml"
 unzip -q -p "$zips/visioncpp-windows-x64-0.3.0.zip" LICENSE > "$out/licenses/vision.cpp.txt"
-ort=build/microsoft.ml.onnxruntime.directml; dml=build/microsoft.ai.directml
-cp build/cutout-onnx.exe $ort/runtimes/win-x64/native/onnxruntime.dll $dml/bin/x64-win/DirectML.dll "$out/engines/cutout-onnx/"
-cat $ort/LICENSE $ort/ThirdPartyNotices.txt > "$out/licenses/onnxruntime.txt"
-cat $dml/LICENSE.txt $dml/ThirdPartyNotices.txt > "$out/licenses/directml.txt"
-for f in BiRefNet-ToonOut-F16.gguf BiRefNet-F16.gguf BiRefNet-lite-F16.gguf RMBG-2.0-F16.gguf ben3.onnx; do cp "$cutout/$f" "$out/engines/cutout-models/"; done
+for f in BiRefNet-ToonOut-F16.gguf BiRefNet-F16.gguf; do cp "$cutout/$f" "$out/engines/cutout-models/"; done
 cp docs/cutout-models.txt "$out/engines/cutout-models/LICENSES.txt"
 cp "$work"/waifu2x-ncnn-vulkan-20220728/*/waifu2x-ncnn-vulkan.exe "$work"/waifu2x-ncnn-vulkan-20220728/*/vcomp140.dll \
     "$work"/realcugan-ncnn-vulkan-20220728/*/realcugan-ncnn-vulkan.exe "$out/cpu/"

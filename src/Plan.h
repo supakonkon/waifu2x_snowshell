@@ -67,15 +67,13 @@ inline const std::vector<Algorithm>& Algorithms() {
     return list;
 }
 
-// 透過のモデル。GGUF形式はvision.cppの公式の実行ファイル、ONNX形式は自作のcutout-onnx.exeで動かす。
-// NASのworker-pythonも、同じファイル名でモデルを探す。
+// 透過のモデル。vision.cppの公式の実行ファイルで動かす。NASのworker-pythonも、同じファイル名でモデルを探す。
 struct Cutter {
     const wchar_t* label;      // モデル名（用途）
     const wchar_t* tag;        // 出力ファイル名に付ける
     const wchar_t* model;      // engines\cutout-models\ 以下のファイル名
     const wchar_t* pros;
     const wchar_t* cons;
-    bool onnx() const { const std::wstring m = model; return m.size() > 5 && m.substr(m.size() - 5) == L".onnx"; }
 };
 
 // 強みと弱みは、イラスト2枚と写真1枚で比べた結果。設定は添字で保存しているので、追加は末尾に。
@@ -83,9 +81,6 @@ inline const std::vector<Cutter>& Cutters() {
     static const std::vector<Cutter> list = {
         {L"ToonOut（イラスト）", L"toonout", L"BiRefNet-ToonOut-F16.gguf", L"髪も帯も残す", L"花火や窓枠など、背景の一部も残る"},
         {L"BiRefNet（汎用）", L"birefnet", L"BiRefNet-F16.gguf", L"イラストも写真も髪まで残す", L"手持ちの花火は消える"},
-        {L"BiRefNet-lite（汎用・軽量）", L"birefnet-lite", L"BiRefNet-lite-F16.gguf", L"軽い。写真の髪がきれい", L"暗い背景に重なる帯が欠けた"},
-        {L"RMBG-2.0（汎用・非商用のみ）", L"rmbg2", L"RMBG-2.0-F16.gguf", L"人物と手持ちの花火を残し、余計な物は少ない", L"商用には使えない"},
-        {L"BEN3（汎用）", L"ben3", L"ben3.onnx", L"人物と手持ちの花火を残す", L"足元の物など、背景の一部も残る"},
     };
     return list;
 }
