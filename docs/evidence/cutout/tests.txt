@@ -1,0 +1,30 @@
+== 切り抜きと仕上げの画素
+ok   両端の半端な値が255と0に揃う
+ok   間は段差なくつながる
+ok   元からの透明が残る
+ok   不透明な画素の色は変わらない
+ok   完全透過は、透明と不透明だけになる
+ok   塗りつぶしは、透明な所が指定の色になり、透明がなくなる
+ok   塗りつぶしの縁は、色が混ざる
+0 failure(s)
+
+== このPC（Wine。使えるGPUがないため、すべてCPU）
+ok   絵_cut-toonout.webp 22秒 透明47% 不透明50% WebP 223KB 装置=CPU 使えるGPUが見つかりません
+ok   絵_cut-birefnet.webp 22秒 透明47% 不透明49% WebP 223KB 装置=CPU 使えるGPUが見つかりません
+ok   絵_cut-birefnet_1.png 22秒 透明47% 不透明49% PNG 365KB 装置=CPU このモデルをGPUで動かせないため、CPUで処理：エンジンが異常終了（1）：Initializing backend... Error: Failed to initialize backend, no suitable device available
+ok   絵_cut-birefnet_2.png 25秒 透明47% 不透明49% PNG 365KB 装置=CPU このモデルをGPUで動かせないため、CPUで処理：エンジンが異常終了（1）：Initializing backend... Error: Failed to initialize backend, no suitable device available
+ok   残りもCPUで処理する
+0 failure(s)
+
+== NASのGPU（worker-python 1.13のworker.pyを、NASのRadeonで動かしたもの）
+ok   photo_cut-toonout.png 9秒 透明29% 不透明68% PNG 528KB 装置=NASのGPU 
+ok   絵_cut-toonout.png 8秒 透明47% 不透明50% PNG 364KB 装置=NASのGPU 
+ok   photo_cut-birefnet.png 10秒 透明26% 不透明66% PNG 547KB 装置=NASのGPU 
+ok   絵_cut-birefnet.png 8秒 透明47% 不透明49% PNG 365KB 装置=NASのGPU 
+ok   PCのGPUには触らない
+0 failure(s)
+
+== 途中で中止
+ok   中止した
+ok   依頼のフォルダーが残らない
+0 failure(s)

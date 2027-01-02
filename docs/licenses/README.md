@@ -18,8 +18,10 @@
 | `libavif.txt` | 本体に入っているlibavif（同梱のlibyuvとdav1d由来の部分を含む） | submodule `third_party/libavif` |
 | `libaom.txt` | 本体に入っているlibaomと、その同梱物 | submodule `third_party/aom` |
 | `llvm-openmp.txt` | `cpu/libomp.dll` と、自作のexeに入っているlibc++、libunwind、compiler-rt | llvm-mingwの `LICENSE.TXT` |
+| `vision.cpp.txt` | `engines/cutout-ggml/`（MIT） | 公式配布物の `LICENSE` |
 | `mingw-w64.txt` | 自作のexeと `cpu/libomp.dll` に入っているMinGW-w64のランタイム | llvm-mingwの `COPYING.MinGW-w64-runtime.txt` |
 
+- 透過のモデルの出所とライセンスは、`engines/cutout-models/LICENSES.txt`。
 - 「自作のexe」と「本体」は、`snowshell-lite.exe`、`gpu-check.exe`、`cpu/realesrgan-cpu.exe`。
 - Snowshell Lite自身と派生元（MIT）は、ZIPのいちばん上の `LICENSE`。
 - waifu2x-ncnn-vulkanとrealcugan-ncnn-vulkanのexe（MIT、nihui）は、公式配布物に付いている `engines/waifu2x/LICENSE` と `engines/realcugan/LICENSE`。`cpu/` にある同名のexeも同じ文書。

@@ -1,0 +1,4 @@
+透過モデルの出所とライセンス
+
+BiRefNet-ToonOut-F16.gguf  MIT  https://huggingface.co/Acly/BiRefNet-toonout-GGUF
+BiRefNet-F16.gguf          MIT  https://huggingface.co/Acly/BiRefNet-GGUF

@@ -7,6 +7,11 @@
 #include "Nas.h"
 
 struct Settings {
+    bool cutout = false;    // 拡大せず、背景を透過する
+    size_t cutter = 0;
+    Finish finish = Finish::Keep;
+    COLORREF color = RGB(255, 255, 255);   // 塗りつぶす色
+    bool cutOnNas = false;  // 透過をNASで行う
     size_t algorithm = 0;
     int noise = 0;
     bool tta = false;
@@ -30,8 +35,9 @@ struct Batch {
     Gpu gpu;                 // 使うGPU。idが空ならCPU
     std::wstring reason;     // GPUを使えずCPUにした理由。CPUを指定されたときは空
     unsigned misses = 0;     // GPUは一覧にあるのに見本も失敗した画像が、続いた枚数
+    bool heavy = false;      // 透過のモデルがGPUで動かず、残りの画像もCPUで処理する
     bool detour = false;     // 直前の画像だけCPUで処理した
-    Nas nas;
+    Nas nas, cutNas;         // 保存と透過は別のスレッドで進むので、分けて持つ
     std::function<void(const std::wstring&, bool)> device;   // 使う装置が決まるか変わるたびに呼ぶ。1行目が画面に出す分で、あれば2行目が詳細。2つ目は、GPUのはずがCPUになったこと
 };
 struct Result {
@@ -46,6 +52,8 @@ struct Result {
 
 std::wstring AppFolder();
 std::wstring EnginePath(const Algorithm& a, bool cpu);
+std::wstring CutoutPath();
+std::wstring ModelPath(const Cutter& c);
 // aのエンジンから見えるGPU。番号はそのエンジンの指定に使える。cancelが立つとCancelledを投げる。
 std::vector<Gpu> ListGpus(const Algorithm& a, const std::atomic<bool>& cancel);
 std::vector<Gpu> ListGpus();   // 既定のエンジンから見えるGPU

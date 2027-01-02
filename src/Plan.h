@@ -67,6 +67,24 @@ inline const std::vector<Algorithm>& Algorithms() {
     return list;
 }
 
+// 透過のモデル。vision.cppの公式の実行ファイルで動かす。NASのworker-pythonも、同じファイル名でモデルを探す。
+struct Cutter {
+    const wchar_t* label;      // モデル名（用途）
+    const wchar_t* tag;        // 出力ファイル名に付ける
+    const wchar_t* model;      // engines\cutout-models\ 以下のファイル名
+    const wchar_t* pros;
+    const wchar_t* cons;
+};
+
+// 強みと弱みは、イラスト2枚と写真1枚で比べた結果。設定は添字で保存しているので、追加は末尾に。
+inline const std::vector<Cutter>& Cutters() {
+    static const std::vector<Cutter> list = {
+        {L"ToonOut（イラスト）", L"toonout", L"BiRefNet-ToonOut-F16.gguf", L"髪も帯も残す", L"花火や窓枠など、背景の一部も残る"},
+        {L"BiRefNet（汎用）", L"birefnet", L"BiRefNet-F16.gguf", L"イラストも写真も髪まで残す", L"手持ちの花火は消える"},
+    };
+    return list;
+}
+
 struct Size { unsigned w = 0, h = 0; bool operator==(const Size& o) const { return w == o.w && h == o.h; } };
 struct Pass { int scale, noise; };
 enum { ByScale, ByLongEdge, ByShortEdge, ByMegapixel };   // 設定ファイルにこの番号で保存している

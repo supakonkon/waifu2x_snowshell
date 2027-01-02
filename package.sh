@@ -1,8 +1,9 @@
 #!/bin/sh
-# 使い方: ./package.sh <公式配布ZIPのフォルダー> <tools/animesharpv4.pyの出力フォルダー>。build.shの後に実行する。dist/に配布用のZIPを作る。
+# 使い方: ./package.sh <公式配布ZIPのフォルダー> <tools/animesharpv4.pyの出力フォルダー> <透過のモデルのフォルダー>。build.shの後に実行する。dist/に配布用のZIPを作る。
 set -eu
 zips=$(cd "$1" && pwd)
 sharp=$(cd "$2" && pwd)/models-nose-animesharpv4
+cutout=$(cd "$3" && pwd)
 cd "$(dirname "$0")"
 work=$(mktemp -d "${TMPDIR:-/tmp}/snowshell.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -11,6 +12,11 @@ trap 'rm -rf "$work"' EXIT
 3f60ba0b26763c602cb75178c2051bf0c46f3cc9d13975a052a902773988a34b  waifu2x-ncnn-vulkan-20220728-windows.zip
 c6e08d46c11704b1e3a1ada9ddd591cb5005f52f132136c8633ba25def400e01  realcugan-ncnn-vulkan-20220728-windows.zip
 abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d  realesrgan-ncnn-vulkan-20220424-windows.zip
+2d2d424da8b835f15e86bbda69892eaa5d4eb362b104e7e9cf108f83b1b52e26  visioncpp-windows-x64-0.3.0.zip
+S
+(cd "$cutout" && sha256sum -c) <<S
+0ee521ea2a66d84f5f2b0196acaace8d2c3081bec49d725efe774f3465687689  BiRefNet-ToonOut-F16.gguf
+5d5fd824c8fb2c1a65fc4345458b2e78777d949418385ea7bba5a9f104364d77  BiRefNet-F16.gguf
 S
 (cd "$sharp" && sha256sum -c) <<S
 cce47a86dc4c14ef4bbb755d0d9b943e5e4c84657e3468b55dfd5f91884e8ca2  up2x-no-denoise.param
@@ -29,6 +35,11 @@ cp -r "$work"/realcugan-ncnn-vulkan-20220728/* "$out/engines/realcugan"
 mkdir "$out/engines/realcugan/models-nose-animesharpv4"
 cp "$sharp/up2x-no-denoise.param" "$sharp/up2x-no-denoise.bin" "$out/engines/realcugan/models-nose-animesharpv4/"
 cp -r "$work"/realesrgan-ncnn-vulkan-20220424/realesrgan-ncnn-vulkan.exe "$work"/realesrgan-ncnn-vulkan-20220424/vcomp140.dll "$work"/realesrgan-ncnn-vulkan-20220424/models "$out/engines/realesrgan/"
+mkdir "$out/engines/cutout-ggml" "$out/engines/cutout-models"
+unzip -q -j "$zips/visioncpp-windows-x64-0.3.0.zip" 'bin/*' -d "$out/engines/cutout-ggml"
+unzip -q -p "$zips/visioncpp-windows-x64-0.3.0.zip" LICENSE > "$out/licenses/vision.cpp.txt"
+for f in BiRefNet-ToonOut-F16.gguf BiRefNet-F16.gguf; do cp "$cutout/$f" "$out/engines/cutout-models/"; done
+cp docs/cutout-models.txt "$out/engines/cutout-models/LICENSES.txt"
 cp "$work"/waifu2x-ncnn-vulkan-20220728/*/waifu2x-ncnn-vulkan.exe "$work"/waifu2x-ncnn-vulkan-20220728/*/vcomp140.dll \
     "$work"/realcugan-ncnn-vulkan-20220728/*/realcugan-ncnn-vulkan.exe "$out/cpu/"
 cp docs/licenses/* "$out/licenses/"   # どれが何のためのものかはREADME.md

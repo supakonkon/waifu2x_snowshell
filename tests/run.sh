@@ -1,6 +1,7 @@
 #!/bin/bash
 # Wineで全項目を並べて実行する。使い方: tests/run.sh <engines入りの実行フォルダー> <作業フォルダー> <vulkan-1.dllのないWINEPREFIX> [項目...]
 # 項目 worker は、本物の worker-python を使う。NAS_WORKER に、フォルダーを1つ受け取り、その中の temp/snowshell を見て動き続けるコマンドを入れて指定する。
+# 透過は tests/cutout.cpp にあり、これとは別に動かす。
 # 実行フォルダーにはtest.exe、engines、cpuを置く。Vulkanはlavapipe、GPUの名前と故障はtests/fakegpu.cで作る。
 set -u
 here=$(cd "$(dirname "$0")" && pwd); app=$(realpath "$1"); work=$(realpath "$2"); nodll=$(realpath "$3"); shift 3

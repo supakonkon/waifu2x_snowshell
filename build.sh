@@ -37,7 +37,7 @@ if [ ! -e build/ncnn/src/libncnn.a ]; then   # CPU処理だけ使う
     ninja -C build/ncnn
 fi
 CXX="x86_64-w64-mingw32-clang++ -std=c++17 -O2 -Wall -Wextra -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -DNOMINMAX -static -municode -I$W/src -I$A/include"
-LIBS="build/libwebp.a build/libavif.a build/aom/libaom.a -lole32 -loleaut32 -lwindowscodecs -luuid -lcomctl32 -lshell32 -lgdi32"
+LIBS="build/libwebp.a build/libavif.a build/aom/libaom.a -lole32 -loleaut32 -lwindowscodecs -luuid -lcomctl32 -lshell32 -lgdi32 -lcomdlg32"
 x86_64-w64-mingw32-windres -I src src/app.rc build/app.o
 mkdir -p build/cpu
 M=$(dirname "$(command -v x86_64-w64-mingw32-clang)")/../x86_64-w64-mingw32
@@ -46,4 +46,7 @@ $CXX -s src/Check.cpp src/Upscale.cpp src/Nas.cpp src/Image.cpp build/app.o -o b
 $CXX -s -Wno-unused-parameter -I$N/src -Ibuild/ncnn/src src/EsrganCpu.cpp src/Image.cpp build/ncnn/src/libncnn.a "$M/lib/libomp.dll.a" -o build/cpu/realesrgan-cpu.exe $LIBS
 x86_64-w64-mingw32-clang -s -Os -shared -nostdlib src/novulkan.c -o build/cpu/vulkan-1.dll
 cp "$M/bin/libomp.dll" build/cpu/
-[ "${1:-}" != test ] || $CXX -I src tests/test.cpp src/Upscale.cpp src/Nas.cpp src/Image.cpp -o build/test.exe $LIBS
+if [ "${1:-}" = test ]; then
+    $CXX -I src tests/test.cpp src/Upscale.cpp src/Nas.cpp src/Image.cpp -o build/test.exe $LIBS
+    $CXX -I src tests/cutout.cpp src/Upscale.cpp src/Nas.cpp src/Image.cpp -o build/cutout-test.exe $LIBS
+fi
