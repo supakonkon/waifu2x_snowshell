@@ -11,10 +11,11 @@ struct Settings {
     Format format = Format::Png;
     bool cpu = false;       // 初めからCPUで処理する。実機確認とテスト用で、画面からは選べない
     Target target;
+    std::wstring place;     // 保存先のドライブ（"A:"）。空なら元画像と同じ場所
 };
 struct Job {
     std::wstring input;
-    std::wstring outputFolder;   // 空なら入力と同じ場所
+    std::wstring folder;   // 入れたフォルダー。inputはこの中にある。1枚ずつ入れた画像なら空
 };
 struct Cancelled {};
 enum class GpuKind { Discrete, Integrated, Other, Software };   // 選ぶときの優先順。SoftwareはGPUとみなさない
@@ -44,6 +45,7 @@ std::wstring EnginePath(const Algorithm& a, bool cpu);
 std::vector<Gpu> ListGpus(const Algorithm& a, const std::atomic<bool>& cancel);
 std::vector<Gpu> ListGpus();   // 既定のエンジンから見えるGPU
 const Gpu* PickGpu(const std::vector<Gpu>& gpus);   // 使うGPU。なければnullptr
+void CheckWritable(const std::wstring& folder);   // 書き込めなければImageErrorを投げる
 // 失敗はImageError、中止はCancelledを投げる。元画像と既存ファイルは変更しない。
 Result Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cancel, Batch& batch,
     const std::function<void(const std::wstring&)>& status);

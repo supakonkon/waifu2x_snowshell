@@ -6,11 +6,13 @@
 
 - `tests/`: 配布ZIPの中身に対する `tests/run.sh` の出力。`summary.txt` が一覧。`kit` は終了コード2（案内を出して終わる）が正しい
 - `algorithms/`: アルゴリズムの強みと弱みを調べた比較。元の図 `input.png` は `make.py` で作る。`animesharpv4-onnx.png` は、AnimeSharpV4で線が白く抜ける様子を、変換前のONNXなどで見比べたもの。写真での比較は画像を載せていない
-- `gui/`: 作り直した画面（#3）に、MPでの指定（#1）を足したもの。中の図は `gui/make.py` で描いたもの。文字はYu Gothic UIの代わりにNoto Sans CJK JPで出ている
+- `gui/`: 作り直した画面（#3）に、MPでの指定（#1）と保存先（#4）を足したもの。中の図は `gui/make.py` で描いたもの。文字はYu Gothic UIの代わりにNoto Sans CJK JPで出ている
   - `default.png`: 既定の大きさ（1040×648）で処理中。前の版が保存した設定（短辺600pxなど）を引き継ぎ、大きさだけを0.5MPに変えて開始した
   - `min.png`: 最小の大きさ（800×560）。CPUへの切り替えと失敗があったとき
-  - `dpi150.png`: 表示倍率150%で、アルゴリズムの一覧を開いたところ。一番長い名前を選んでいる
+  - `dpi150.png`: 表示倍率150%で、アルゴリズムの一覧を開いたところ。一番長い名前を選んでいる。保存先は `A:\`
   - `empty.png`: 空の一覧
+  - `saved-to-a.png`: `A:\` に保存した後。1枚ずつ入れた同名の画像2枚と、フォルダーごと入れた2枚
+  - `no-a-drive.png`: `A:\` がないときに「拡大開始」を押したところ。Windowsでは、理由の英語の部分は日本語で出る。×印はWineの標準アイコン（LGPL-2.1以降）
   - `algorithms.png`: 10種類の名前と、欄の下に出る強みと弱み
 - `kit/`: `gpu-check.exe` の結果。`gtx1050ti.txt` はGTX 1050 TiのWindows PCでのもの。`gpu-ok.txt` は正常、`gpu-failure.txt` はGPU処理が毎回失敗、`no-vulkan-dll.txt` はvulkan-1.dllなし、`failure-trace.txt` はAnimeSharpV4のモデルを抜いて失敗させたもの、`alone.png` はexeだけで起動したもの。`window.png` と `alone.png` の文字が□なのは、Wineに日本語のシステムフォントがないため。ダイアログの絵はWineの標準アイコン（LGPL-2.1以降）
 - `animesharpv4/seams.png`: 継ぎ目の比較（[説明](../animesharpv4.md)）

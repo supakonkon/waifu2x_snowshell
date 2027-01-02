@@ -170,7 +170,17 @@ void RunEngine(const Algorithm& a, bool cpu, const std::wstring& arguments, cons
     if (code) throw ImageError{L"エンジンが異常終了（" + std::to_wstring((int)code) + L"）：" + FromUtf8(lastLine)};
 }
 
+// 保存する場所。フォルダーごと入れた画像は「<名前>_upscaled」に、中の構造を保って置く。
+std::wstring OutputFolder(const Job& job, const std::wstring& place) {
+    const std::wstring own = job.input.substr(0, job.input.find_last_of(L'\\'));
+    if (job.folder.empty()) return place.empty() ? own : place;
+    return (place.empty() ? job.folder : place + job.folder.substr(job.folder.find_last_of(L'\\'))) + L"_upscaled" + own.substr(job.folder.size());
+}
+
 void MakeFolders(const std::wstring& path) {
+    // ドライブの直下を作ろうとすると、Windowsでは「既にある」ではなく「アクセス拒否」になることがあるので、先に調べる
+    const DWORD attributes = GetFileAttributesW((path + L"\\").c_str());
+    if (attributes != INVALID_FILE_ATTRIBUTES && attributes & FILE_ATTRIBUTE_DIRECTORY) return;
     if (CreateDirectoryW(path.c_str(), nullptr) || GetLastError() == ERROR_ALREADY_EXISTS) return;
     const size_t slash = path.find_last_of(L'\\');
     if (GetLastError() != ERROR_PATH_NOT_FOUND || slash == std::wstring::npos) Fail(L"出力フォルダーを作れません");
@@ -270,6 +280,15 @@ std::wstring AppFolder() {
 // CPU処理はcpu\の実行ファイルを使う。隣に「GPUは0個」と答えるvulkan-1.dllがあり、本物のVulkanを使わない。
 std::wstring EnginePath(const Algorithm& a, bool cpu) {
     return AppFolder() + (cpu ? L"\\cpu\\" : L"\\engines\\" + std::wstring(a.engine) + L"\\") + (cpu && a.esrgan() ? L"realesrgan-cpu.exe" : a.exe);
+}
+
+void CheckWritable(const std::wstring& folder) {
+    SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS);   // 空のドライブで、Windowsのダイアログを出さない
+    const std::wstring path = folder + L"\\~snowshell-check-" + std::to_wstring(GetCurrentProcessId()) + L".tmp";
+    Handle file;
+    DWORD n;
+    file.h = CreateFileW(path.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (file.h == INVALID_HANDLE_VALUE || !WriteFile(file.h, "", 1, &n, nullptr)) Fail(folder + L"\\ に書き込めません");   // 1バイト書いて、満杯も見つける
 }
 
 std::vector<Gpu> ListGpus() {
@@ -385,7 +404,7 @@ Result Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cance
     if (result.cpu && s.tta) result.note += (result.note.empty() ? L"" : L"。") + std::wstring(L"CPUではTTAなし");
     status(L"保存中");
     const size_t slash = job.input.find_last_of(L'\\');
-    const std::wstring folder = job.outputFolder.empty() ? job.input.substr(0, slash) : job.outputFolder;
+    const std::wstring folder = OutputFolder(job, s.place);
     std::wstring name = job.input.substr(slash + 1);
     name = name.substr(0, name.find_last_of(L'.'));
     MakeFolders(folder);

@@ -3,7 +3,7 @@
 # 実行フォルダーにはtest.exe、engines、cpuを置く。Vulkanはlavapipe、GPUの名前と故障はtests/fakegpu.cで作る。
 set -u
 here=$(cd "$(dirname "$0")" && pwd); app=$(realpath "$1"); work=$(realpath "$2"); nodll=$(realpath "$3"); shift 3
-[ $# -gt 0 ] || set -- general avif gpu software none nodll oom lost broken flaky cancel image large kit
+[ $# -gt 0 ] || set -- general avif place gpu software none nodll oom lost broken flaky cancel image large kit
 cc -shared -fPIC -O1 -o "$work/libfakegpu.so" "$here/fakegpu.c" || exit 2
 cat > "$work/fakegpu.json" <<J
 {"file_format_version":"1.1.0","layer":{"name":"VK_LAYER_TEST_fakegpu","type":"GLOBAL","library_path":"$work/libfakegpu.so","api_version":"1.4.0","implementation_version":"1","description":"test",
@@ -33,8 +33,17 @@ one() (
         [ $code -eq 2 ] && [ "$(ls "$dir")" = gpu-check.exe ] && echo "ok   refuses to run alone and leaves no result" >> "$work/$item.log" || echo "FAIL exit $code: $(ls "$dir")" >> "$work/$item.log"
         echo "$item: exit $code ok $(grep -c '^ok ' "$work/$item.log") FAIL $(grep -c '^FAIL' "$work/$item.log")"; exit
     fi
-    wine "$app/test.exe" "Z:${dir//\//\\}" "${args[@]}" > "$work/$item.log" 2>&1
-    echo "$item: exit $? ok $(grep -c '^ok ' "$work/$item.log") FAIL $(grep -c '^FAIL' "$work/$item.log")"
+    if [ $item = place ]; then   # A:がないときと、作業フォルダーのaに割り当てたとき
+        drive=$WINEPREFIX/dosdevices/a:
+        [ ! -L "$drive" ] || { echo "place: $drive がすでにある"; exit; }
+        wine "$app/test.exe" "Z:${dir//\//\\}" noplace > "$work/$item.log" 2>&1; first=$?
+        mkdir "$dir/a"; ln -s "$dir/a" "$drive"
+        wine "$app/test.exe" "Z:${dir//\//\\}" place >> "$work/$item.log" 2>&1; code=$((first + $?))
+        rm "$drive"
+    else
+        wine "$app/test.exe" "Z:${dir//\//\\}" "${args[@]}" > "$work/$item.log" 2>&1; code=$?
+    fi
+    echo "$item: exit $code ok $(grep -c '^ok ' "$work/$item.log") FAIL $(grep -c '^FAIL' "$work/$item.log")"
 )
 running=0
 for i in "$@"; do one "$i" & running=$((running + 1)); [ $((running % ${JOBS:-3})) -ne 0 ] || wait; done; wait

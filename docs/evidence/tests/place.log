@@ -1,0 +1,22 @@
+     A:\ に書き込めません：File not found. (0x00000002)
+ok   no A: drive is noticed before the work starts
+     出力フォルダーを作れません：Path not found. (0x00000003)
+ok   no A: drive: reported, not saved elsewhere
+0 failure(s)
+ok   A: is writable
+ok   the check leaves nothing on A:
+     ...\one\絵_esrgan-fast_x2.png
+ok   single image, next to the original
+     ...\写真 1_upscaled\上_esrgan-fast_x2.png
+     ...\写真 1_upscaled\中\奥\下_esrgan-fast_x2.png
+ok   folder, next to the original folder
+     A:\絵_esrgan-fast_x2.png
+ok   single image to the root of A:
+     A:\写真 1_upscaled\上_esrgan-fast_x2.png
+     A:\写真 1_upscaled\中\奥\下_esrgan-fast_x2.png
+ok   folder to A:, structure kept
+     A:\絵_esrgan-fast_x2_1.png
+ok   same name from another folder: both kept on A:
+     A:\直下_esrgan-fast_x2.png
+ok   image in the root of a drive, saved next to it
+0 failure(s)

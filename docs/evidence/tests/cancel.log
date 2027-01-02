@@ -1,9 +1,9 @@
      status 準備中|
      shown 
-     3033 ms
+     3013 ms
 ok   cancel while looking for gpus at the start
      status 準備中|拡大中 |GPUを確認中|
      shown NVIDIA GeForce GTX 1050 Ti|
-     3066 ms
+     3046 ms
 ok   cancel while checking whether the gpu is still there
 0 failure(s)
