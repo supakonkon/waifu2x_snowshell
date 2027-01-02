@@ -1,0 +1,27 @@
+SELFTEST_OK '' lossless VP8L; RGB/RGBA including hidden RGB under zero alpha; day in the name; 10-bit 4:4:4 AVIF
+IDENTITY '' uid=3000; gid=3000; groups=[3000]
+READY '/shares/Hermitage' control=/shares/Hermitage/.webp-batch; uid=3000; gid=3000; groups=[3000]; operations=['webp-lossless']; waiting for SMB jobs
+SNOWSHELL_START '/ramdisk/temp/snowshell/6b32f69cecb55143a2de0ff54cb0a5f2' webp 400x280
+SNOWSHELL_END '/ramdisk/temp/snowshell/6b32f69cecb55143a2de0ff54cb0a5f2' {'state': 'completed', 'output': 'output.webp', 'webp_bytes': 101408}; 1.0s
+SNOWSHELL_START '/ramdisk/temp/snowshell/740e8e7c50b0f6418920d64c63c2fdd0' avif 400x280
+SNOWSHELL_END '/ramdisk/temp/snowshell/740e8e7c50b0f6418920d64c63c2fdd0' {'state': 'completed', 'output': 'output.avif', 'avif_bytes': 112233}; 1.0s
+SNOWSHELL_START '/ramdisk/temp/snowshell/c644115d87561243b6eade4658e3549e' smaller 400x280
+SNOWSHELL_END '/ramdisk/temp/snowshell/c644115d87561243b6eade4658e3549e' {'state': 'completed', 'output': 'output.webp', 'webp_bytes': 101408, 'avif_bytes': 112233}; 1.0s
+SNOWSHELL_START '/ramdisk/temp/snowshell/abdadd1706a96f43bf9979f64fcdee13' webp 400x280
+SNOWSHELL_END '/ramdisk/temp/snowshell/abdadd1706a96f43bf9979f64fcdee13' {'state': 'completed', 'output': 'output.webp', 'webp_bytes': 83170}; 1.0s
+SNOWSHELL_START '/ramdisk/temp/snowshell/50813f83d8ce3f40b33e785415fad914' avif 400x280
+SNOWSHELL_END '/ramdisk/temp/snowshell/50813f83d8ce3f40b33e785415fad914' {'state': 'completed', 'output': 'output.avif', 'avif_bytes': 88523}; 1.0s
+SNOWSHELL_START '/ramdisk/temp/snowshell/4479d4504cda844f887b1908542f762c' smaller 400x280
+SNOWSHELL_END '/ramdisk/temp/snowshell/4479d4504cda844f887b1908542f762c' {'state': 'completed', 'output': 'output.webp', 'webp_bytes': 83170, 'avif_bytes': 88523}; 2.0s
+SNOWSHELL_START '/ramdisk/temp/snowshell/020488e3e28402428048c26060dd38c8' webp 400x280
+SNOWSHELL_END '/ramdisk/temp/snowshell/020488e3e28402428048c26060dd38c8' {'state': 'completed', 'output': 'output.webp', 'webp_bytes': 103922}; 1.0s
+SNOWSHELL_START '/ramdisk/temp/snowshell/ad232b1134987f44865c1daee4b9f950' avif 400x280
+SNOWSHELL_END '/ramdisk/temp/snowshell/ad232b1134987f44865c1daee4b9f950' {'state': 'completed', 'output': 'output.avif', 'avif_bytes': 114734}; 1.0s
+SNOWSHELL_START '/ramdisk/temp/snowshell/664d0b0c0c6c8a4f8adb024574eb0a5f' smaller 400x280
+SNOWSHELL_END '/ramdisk/temp/snowshell/664d0b0c0c6c8a4f8adb024574eb0a5f' {'state': 'completed', 'output': 'output.webp', 'webp_bytes': 103922, 'avif_bytes': 114734}; 2.0s
+SNOWSHELL_START '/ramdisk/temp/snowshell/29b1b583521e9e48a2af3788736b2c13' webp 400x280
+SNOWSHELL_END '/ramdisk/temp/snowshell/29b1b583521e9e48a2af3788736b2c13' {'state': 'completed', 'output': 'output.webp', 'webp_bytes': 85684}; 2.0s
+SNOWSHELL_START '/ramdisk/temp/snowshell/2b5af1ff1abb8846b68f3ec8fd518f6b' avif 400x280
+SNOWSHELL_END '/ramdisk/temp/snowshell/2b5af1ff1abb8846b68f3ec8fd518f6b' {'state': 'completed', 'output': 'output.avif', 'avif_bytes': 91024}; 2.0s
+SNOWSHELL_START '/ramdisk/temp/snowshell/c71c4d622ce0a24a8898e1ac5c007762' smaller 400x280
+SNOWSHELL_END '/ramdisk/temp/snowshell/c71c4d622ce0a24a8898e1ac5c007762' {'state': 'completed', 'output': 'output.webp', 'webp_bytes': 85684, 'avif_bytes': 91024}; 2.0s

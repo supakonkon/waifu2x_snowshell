@@ -386,12 +386,6 @@ std::vector<BYTE> EncodeAvif(IWICBitmapSource* source, const std::vector<BYTE>& 
     return result.get();
 }
 
-std::wstring FileSize(size_t bytes) {
-    wchar_t s[32];
-    swprintf(s, 32, bytes < 1000000 ? L"%.0fKB" : L"%.1fMB", bytes < 1000000 ? std::max(1.0, bytes / 1e3) : bytes / 1e6);
-    return s;
-}
-
 // AVIFと可逆WebPを両方メモリ上に作り、小さい方だけをファイルに書く。片方しか作れなければそれを残す。
 Saved SaveSmaller(IWICBitmapSource* source, const std::wstring& path, const std::vector<BYTE>& icc, const std::atomic<bool>* cancel) {
     struct Try { Format format; const wchar_t* name; std::vector<BYTE> data; std::wstring error; } tries[] = {{Format::Avif, L"AVIF", {}, L""}, {Format::Webp, L"WebP", {}, L""}};
@@ -565,6 +559,19 @@ std::wstring WindowsError(DWORD code) {
     return n ? std::wstring(text) + L" (" + number + L")" : number;
 }
 
+std::wstring FromUtf8(const std::string& s) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+    std::wstring w(n, 0);
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n);
+    return w;
+}
+
+std::wstring FileSize(size_t bytes) {
+    wchar_t s[32];
+    swprintf(s, 32, bytes < 1000000 ? L"%.0fKB" : L"%.1fMB", bytes < 1000000 ? std::max(1.0, bytes / 1e3) : bytes / 1e6);
+    return s;
+}
+
 Size ReadSize(const std::wstring& path) {
     Size s;
     int orientation = 1;
@@ -592,6 +599,13 @@ bool HasAlpha(const std::wstring& path) {
     if (IsAvif(path)) return AvifFile(path).alpha();
     auto f = Factory();
     return Transparent(f.Get(), Open(f.Get(), path).Get());
+}
+
+std::vector<BYTE> ReadIcc(const std::wstring& path) {
+    if (IsWebp(path)) return WebpFile(path).icc;
+    if (IsAvif(path)) return AvifFile(path).icc();
+    auto f = Factory();
+    return Profile(f.Get(), Open(f.Get(), path).Get());
 }
 
 void Normalize(const std::wstring& in, const std::wstring& png) {
@@ -622,7 +636,7 @@ Saved SaveFinal(const std::wstring& in, const std::wstring& out, Size size, Form
     Check(image.source->GetSize(&now.w, &now.h), L"拡大結果を読めません");
     auto source = now == size ? image.source : Resize(f.Get(), image.source, image.alpha, size);
     source = Convert(source.Get(), image.alpha && format != Format::Jpeg ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat24bppBGR);
-    const auto icc = IsWebp(original) ? WebpFile(original).icc : IsAvif(original) ? AvifFile(original).icc() : Profile(f.Get(), Open(f.Get(), original).Get());
+    const auto icc = ReadIcc(original);
     if (format == Format::Smaller) return SaveSmaller(source.Get(), out, icc, cancel);
     Save(f.Get(), source.Get(), out, format, icc, cancel);
     WIN32_FILE_ATTRIBUTE_DATA file = {};

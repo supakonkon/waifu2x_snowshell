@@ -47,11 +47,11 @@ ok   truncated avif refused
 ok   smaller: avif wins on noise, and says so
      AVIF 1KB（WebPは作れません：1辺16383pxまで）
 ok   smaller: keeps the avif when webp is impossible
-     749 ms
+     741 ms
 ok   cancel while encoding returns early and writes nothing
-     765 ms
+     727 ms
 ok   cancel while encoding returns early and writes nothing
-     731 ms
+     962 ms
 ok   cancel while encoding returns early and writes nothing
 ok   next avif works after a discarded one
 ok   cancel while saving

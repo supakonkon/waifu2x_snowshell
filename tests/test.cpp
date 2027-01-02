@@ -1,7 +1,10 @@
 // 使い方: test.exe <作業フォルダー> [項目] [制御ファイル]  （exeの隣にengines\とcpu\が必要）
 // 項目を省くと、装置によらない全般の確認。装置の項目は tests/run.sh が環境を作って呼ぶ。
 #include <cstdio>
+#include <functional>
+#include <mutex>
 #include <objbase.h>
+#include <thread>
 #include <wincodec.h>
 #include <wrl/client.h>
 #include "Upscale.h"
@@ -402,6 +405,237 @@ void Place(const std::wstring& dir, bool wanted) {
     Expect(run({L"A:\\直下.png", L""}, L"") == L"A:\\直下" + tail + L".png", "image in the root of a drive, saved next to it");
 }
 
+// 受け渡しのフォルダーを見て、頼まれた変換をするふりをするNAS。決まりは issue #5
+enum class Fake { Good, Note, Slow, Queued, Failed, Garbage, Short, WrongId, Vanish, Silent };
+struct FakeNas {
+    std::atomic<Fake> mode{Fake::Good};
+    std::atomic<int> asked{0}, removed{0};
+    std::atomic<bool> stop{false}, hold{false}, orderly{true};   // orderlyは、どの依頼も決まりどおりだったか
+    std::wstring dir;
+    std::thread thread;
+    explicit FakeNas(const std::wstring& d) : dir(d), thread([this] { CoInitializeEx(nullptr, COINIT_MULTITHREADED); while (!stop) { Look(); Sleep(50); } }) {}
+    ~FakeNas() { stop = true; thread.join(); }
+    static std::string Read(const std::wstring& p) { FILE* f = _wfopen(p.c_str(), L"rb"); if (!f) return ""; std::string s(4096, 0); s.resize(fread(&s[0], 1, s.size(), f)); fclose(f); return s; }
+    static void Write(const std::wstring& job, const wchar_t* name, const std::string& s) { FILE* f = _wfopen((job + L"\\.part").c_str(), L"wb"); if (!f) return; fwrite(s.data(), 1, s.size(), f); fclose(f); MoveFileExW((job + L"\\.part").c_str(), (job + L"\\" + name).c_str(), MOVEFILE_REPLACE_EXISTING); }
+    void Look() {
+        const std::wstring inbox = L"A:\\temp\\snowshell\\";
+        WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW((inbox + L"*").c_str(), &d);
+        if (h == INVALID_HANDLE_VALUE) return;
+        std::vector<std::wstring> jobs;
+        do if (d.cFileName[0] != L'.') jobs.push_back(d.cFileName); while (FindNextFileW(h, &d));
+        FindClose(h);
+        if (mode == Fake::Silent) return;
+        for (const auto& id : jobs) {
+            const std::wstring job = inbox + id;
+            if (Exists(job + L"\\cancel")) {
+                for (const wchar_t* n : {L"input.png", L"request.json", L"status.json", L"output.avif", L"output.webp", L"cancel"}) DeleteFileW((job + L"\\" + n).c_str());
+                removed += RemoveDirectoryW(job.c_str()) != 0;
+            } else if (Exists(job + L"\\request.json") && !Exists(job + L"\\status.json")) Convert(job, id);
+        }
+    }
+    void Convert(const std::wstring& job, const std::wstring& id) {
+        ++asked;
+        const std::string narrow(id.begin(), id.end()), request = Read(job + L"\\request.json");
+        const std::string head = "{\"protocol\": \"snowshell-save-v1\", \"id\": \"" + (mode == Fake::WrongId ? std::string(32, '0') : narrow) + "\", \"state\": ";
+        const bool webp = request.find("\"webp\"") != std::string::npos, avif = request.find("\"avif\"") != std::string::npos, smaller = request.find("\"smaller\"") != std::string::npos;
+        const std::wstring in = job + L"\\input.png";
+        const Size size = ReadSize(in);
+        orderly = orderly && id.size() == 32 && narrow.find_first_not_of("0123456789abcdef") == std::string::npos && webp + avif + smaller == 1 &&
+            request == "{\"protocol\": \"snowshell-save-v1\", \"id\": \"" + narrow + "\", \"format\": \"" + (webp ? "webp" : avif ? "avif" : "smaller") + "\", \"width\": " + std::to_string(size.w) + ", \"height\": " + std::to_string(size.h) + "}" &&
+            !Exists(job + L"\\~input.png") && !Exists(job + L"\\~request.json");
+        if (mode == Fake::Vanish) { FILE* f = _wfopen((dir + L"\\vanish").c_str(), L"wb"); fclose(f); }   // tests/run.shがA:を外す
+        Write(job, L"status.json", head + (mode == Fake::Queued ? "\"queued\"}" : "\"running\"}"));
+        if (mode == Fake::Slow || mode == Fake::Queued || mode == Fake::Vanish || mode == Fake::WrongId) return;
+        while (hold && !Exists(job + L"\\cancel")) Sleep(50);
+        if (mode == Fake::Failed) return Write(job, L"status.json", head + "\"failed\", \"error\": \"\\u5909\\u63db\\u3067\\u304d\\u307e\\u305b\\u3093 \\\"test\\\"\"}");
+        const std::wstring made = job + L"\\made";
+        std::string bytes; const wchar_t* output = webp ? L"output.webp" : L"output.avif";
+        SaveFinal(in, made, size, webp ? Format::Webp : Format::Avif, in);
+        WIN32_FILE_ATTRIBUTE_DATA a = {}; GetFileAttributesExW(made.c_str(), GetFileExInfoStandard, &a);
+        if (mode == Fake::Garbage) { FILE* f = _wfopen(made.c_str(), L"wb"); fwrite("garbage", 1, 7, f); fclose(f); a.nFileSizeLow = 7; }
+        MoveFileW(made.c_str(), (job + L"\\" + output).c_str());
+        bytes = webp ? "" : ", \"avif_bytes\": " + std::to_string(a.nFileSizeLow + (mode == Fake::Short));
+        if (webp) bytes = ", \"webp_bytes\": " + std::to_string(a.nFileSizeLow);
+        if (smaller) bytes += mode == Fake::Note ? ", \"note\": \"WebPは作れません：試験\"" : ", \"webp_bytes\": 4012345";
+        Write(job, L"status.json", head + "\"completed\", \"output\": \"" + (webp ? "output.webp" : "output.avif") + "\"" + bytes + "}");
+    }
+};
+
+std::vector<std::wstring> List(const std::wstring& folder) {
+    std::vector<std::wstring> names; WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW((folder + L"\\*").c_str(), &d);
+    if (h == INVALID_HANDLE_VALUE) return names;
+    do if (wcscmp(d.cFileName, L".") && wcscmp(d.cFileName, L"..")) names.push_back(d.cFileName); while (FindNextFileW(h, &d));
+    FindClose(h);
+    return names;
+}
+// 複雑な模様の画像。グラデーションの上に粒と線
+void Noisy(const std::wstring& path, Size size, bool alpha) {
+    std::vector<BYTE> px((size_t)size.w * size.h * 4, 255); unsigned n = 1;
+    for (unsigned y = 0; y < size.h; ++y) for (unsigned x = 0; x < size.w; ++x) {
+        BYTE* q = &px[((size_t)y * size.w + x) * 4]; n = n * 1103515245 + 12345;
+        for (int c = 0; c < 3; ++c) q[c] = (BYTE)((x + y * 2) % 97 < 2 ? 30 : 60 + 140 * (c == 1 ? y : x) / (c == 1 ? size.h : size.w) + (n >> (16 + c) & 7));
+        if (alpha) q[3] = (BYTE)(255 * x / size.w);
+    }
+    WritePixels(path, size, px, alpha);
+}
+
+size_t Bytes(const std::wstring& p) { WIN32_FILE_ATTRIBUTE_DATA a = {}; GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &a); return a.nFileSizeLow; }
+
+// 変換する場所。what: nodrive=A:がない、nas=NASのふりをして試す、worker=本物のworker-pythonが動いている
+void Convert(const std::wstring& dir, const std::wstring& what) {
+    const std::wstring inbox = L"A:\\temp\\snowshell", src = dir + L"\\" + what;
+    CreateDirectoryW(src.c_str(), nullptr);
+    if (Exists(L"A:\\") != (what != L"nodrive")) { Expect(false, "A: is not as tests/run.sh sets it up"); return; }
+    std::vector<Job> jobs;
+    const wchar_t* names[] = {L"絵1", L"絵2", L"絵3", L"絵4", L"絵5"};
+    for (const wchar_t* n : names) { Noisy(src + L"\\" + n + L".png", {160, 120}, false); jobs.push_back({src + L"\\" + n + L".png", src}); }
+    const std::wstring to = src + L"_upscaled";
+    std::atomic<bool> cancel{false};
+    struct Event { size_t i; State state; std::wstring text; ULONGLONG at; };
+    std::vector<Event> events; std::vector<Result> results; std::vector<std::wstring> reasons; std::mutex lock;
+    unsigned answer = 1500, finish = 2000;
+    std::function<void(const Event&)> hook;
+    auto run = [&](size_t count, Format format, bool nas = true) {
+        Settings s; s.algorithm = 7; s.format = format; s.nas = nas;
+        Batch batch; batch.nas.answer = answer; batch.nas.finish = finish;
+        batch.nas.switched = [&](const NasUnavailable& e) { std::lock_guard<std::mutex> hold(lock); reasons.push_back(e.shown); Print(e.shown + L" / " + e.detail); };
+        for (const auto& n : List(to)) DeleteFileW((to + L"\\" + n).c_str());
+        events.clear(); reasons.clear(); results.assign(jobs.size(), {}); cancel = false;
+        const ULONGLONG start = GetTickCount64();
+        UpscaleAll({jobs.begin(), jobs.begin() + count}, s, cancel, batch, [&](size_t i, State state, const std::wstring& text, const Result* r) {
+            std::lock_guard<std::mutex> hold(lock);
+            events.push_back({i, state, text, GetTickCount64() - start});
+            if (r) { results[i] = *r; Print(std::to_wstring(i + 1) + L": " + r->saved + L" [" + r->converter + L"] " + r->converterNote); }
+            if (state == State::Failed) Print(std::to_wstring(i + 1) + L": failed " + text);
+            if (hook) hook(events.back());
+        });
+        return GetTickCount64() - start;
+    };
+    auto saved = [&](size_t i, const wchar_t* converter) { return results[i].converter == converter && Has(results[i].path, to.c_str()) && ReadSize(results[i].path) == Size{320, 240}; };
+    auto clean = [&](size_t count) { return List(inbox).empty() && List(to).size() == count; };   // 受け渡しのフォルダーは空で、保存先にはできた画像だけがある
+    auto when = [&](size_t i, State state, const wchar_t* text) { for (const Event& e : events) if (e.i == i && e.state == state && Has(e.text, text)) return (long long)e.at; return -1LL; };
+
+    if (what == L"nodrive") {
+        run(3, Format::Smaller);
+        Expect(saved(0, L"PC") && saved(1, L"PC") && saved(2, L"PC") && List(to).size() == 3, "no A: drive: everything is converted on the pc");
+        Expect(reasons.size() == 1 && Has(reasons[0], L"A:\\ が使えないため") && Has(results[2].converterNote, L"A:\\ が見つかりません"), "no A: drive: the reason is given once, and with every image");
+        return;
+    }
+    if (what == L"worker") {
+        answer = 15000; finish = 300000;
+        const std::string icc = [&] { const std::wstring p3 = src + L"\\p3.avif"; AvifOptions o; o.primaries = 12; MakeAvif(p3, 64, 48, o); const auto v = ReadIcc(p3); DeleteFileW(p3.c_str()); return std::string(v.begin(), v.end()); }();
+        for (int kind = 0; kind < 4; ++kind) {
+            const bool alpha = kind & 1, profile = kind & 2;
+            const std::wstring png = src + L"\\k.png", in = profile ? src + L"\\k.webp" : png;
+            Noisy(png, {200, 140}, alpha);
+            if (profile) {   // 色プロファイル付きのWebPにする
+                SaveFinal(png, in, {200, 140}, Format::Webp, png);
+                FILE* f = _wfopen(in.c_str(), L"rb"); std::string d(1 << 20, 0); d.resize(fread(&d[0], 1, d.size(), f)); fclose(f);
+                WebPData raw = {(const uint8_t*)d.data(), d.size()}, whole = {}, i = {(const uint8_t*)icc.data(), icc.size()};
+                WebPMux* mux = WebPMuxCreate(&raw, 0); WebPMuxSetChunk(mux, "ICCP", &i, 0); WebPMuxAssemble(mux, &whole);
+                f = _wfopen(in.c_str(), L"wb"); fwrite(whole.bytes, 1, whole.size, f); fclose(f);
+            }
+            jobs = {{in, src}};
+            auto one = [&](Format f, bool nas) {
+                run(1, f, nas);
+                const std::wstring keep = dir + L"\\kept-" + std::to_wstring(kind) + (nas ? L"-nas" : L"-pc") + (f == Format::Webp ? L".webp" : f == Format::Avif ? L".avif" : L".small");
+                MoveFileExW(results[0].path.c_str(), keep.c_str(), MOVEFILE_REPLACE_EXISTING);
+                return keep;
+            };
+            printf("     alpha %d, icc %d\n", alpha, profile);
+            const auto a = one(Format::Webp, false), b = one(Format::Webp, true); const bool viaNas = results[0].converter == L"NAS";
+            Expect(viaNas && Same(a, b) && HasAlpha(b) == alpha && ReadIcc(a) == ReadIcc(b) && ReadIcc(b).size() == (profile ? icc.size() : 0), "worker: webp has the same pixels and profile as on the pc");
+            const auto c = one(Format::Avif, false), d = one(Format::Avif, true);
+            auto properties = [](const std::wstring& p) {
+                FILE* f = _wfopen(p.c_str(), L"rb"); std::string s(1 << 22, 0); s.resize(fread(&s[0], 1, s.size(), f)); fclose(f);
+                avifDecoder* e = avifDecoderCreate(); std::string out = "?";
+                if (avifDecoderSetIOMemory(e, (const uint8_t*)s.data(), s.size()) == AVIF_RESULT_OK && avifDecoderParse(e) == AVIF_RESULT_OK) { const avifImage& i = *e->image; out = std::to_string(i.depth) + "bit yuv" + std::to_string(i.yuvFormat) + " range" + std::to_string(i.yuvRange) + " cicp" + std::to_string(i.colorPrimaries) + "/" + std::to_string(i.transferCharacteristics) + "/" + std::to_string(i.matrixCoefficients) + " alpha" + std::to_string(e->alphaPresent) + " icc" + std::to_string(i.icc.size); }
+                avifDecoderDestroy(e); return out;
+            };
+            printf("     pc  %s\n     nas %s\n     farthest from the original pixels: pc %d, nas %d\n", properties(c).c_str(), properties(d).c_str(), Farthest(a, c), Farthest(a, d));
+            Expect(results[0].converter == L"NAS" && properties(c) == properties(d) && properties(d).find("10bit yuv1 range1") == 0 && Farthest(a, d) <= 12, "worker: avif is 10 bit 4:4:4 like on the pc");
+            const size_t webp = Bytes(b), avif = Bytes(d);
+            one(Format::Smaller, true); const std::wstring& kept = results[0].saved;
+            Expect(results[0].converter == L"NAS" && kept == (webp < avif ? L"WebP " + FileSize(webp) + L"（AVIFは" + FileSize(avif) : L"AVIF " + FileSize(avif) + L"（WebPは" + FileSize(webp)) + L"）" && List(inbox).empty(), "worker: smaller keeps the smaller one, nothing left in the inbox");
+        }
+        return;
+    }
+
+    run(2, Format::Webp, false);
+    Expect(results[0].converter.empty() && !Exists(inbox) && List(to).size() == 2, "pc chosen: A: is not touched");
+    const std::wstring pc = dir + L"\\pc.webp"; MoveFileExW(results[0].path.c_str(), pc.c_str(), MOVEFILE_REPLACE_EXISTING);
+    FakeNas nas(dir);
+    run(2, Format::Webp);
+    Expect(saved(0, L"NAS") && saved(1, L"NAS") && reasons.empty() && clean(2) && Same(pc, results[0].path), "nas: webp received, same pixels as on the pc, nothing left");
+    Expect(when(0, State::Working, L"保存中（NAS）") >= 0, "nas: shown while saving");
+    run(1, Format::Avif);
+    Expect(saved(0, L"NAS") && Ends(results[0].path, L".avif") && clean(1), "nas: avif");
+    run(1, Format::Smaller);
+    Expect(saved(0, L"NAS") && Has(results[0].saved, L"（WebPは4.0MB）") && clean(1), "nas: smaller, with the size of the other");
+    nas.mode = Fake::Note; run(1, Format::Smaller);
+    Expect(saved(0, L"NAS") && Has(results[0].saved, L"（WebPは作れません：試験）") && clean(1), "nas: smaller, only one could be made");
+    int before = nas.asked;
+    run(1, Format::Png); const bool png = results[0].converter.empty();
+    run(1, Format::Jpeg);
+    Expect(png && results[0].converter.empty() && nas.asked == before, "png and jpeg never go to the nas");
+    for (Fake m : {Fake::Failed, Fake::Garbage, Fake::Short}) {   // 1枚目だけ失敗させる
+        nas.mode = m;
+        hook = [&](const Event& e) { if (e.i == 0 && e.state == State::Working && e.text == L"保存中（PC）") nas.mode = Fake::Good; };
+        run(2, Format::Avif); hook = nullptr;
+        Expect(saved(0, L"PC") && saved(1, L"NAS") && reasons.size() == 1 && Has(reasons[0], L"変換できなかった画像は") && clean(2), m == Fake::Failed ? "failed: only this image goes to the pc" : m == Fake::Garbage ? "unreadable output: only this image goes to the pc" : "wrong size in status.json: only this image goes to the pc");
+        if (m == Fake::Failed) Expect(Has(results[0].converterNote, L"変換できません \"test\""), "failed: the nas's reason is shown");
+    }
+    for (Fake m : {Fake::Slow, Fake::Queued}) {
+        nas.mode = m;
+        hook = [&](const Event& e) { if (e.i == 0 && e.state == State::Working && e.text == L"保存中（PC）") nas.mode = Fake::Good; };
+        run(2, Format::Webp); hook = nullptr;
+        const long long waited = when(0, State::Working, L"保存中（PC）") - when(0, State::Working, L"保存中（NAS）"); Print(std::to_wstring(waited) + L" ms");
+        Expect(saved(0, L"PC") && saved(1, L"NAS") && reasons.size() == 1 && Has(reasons[0], L"5分たっても終わらない") && waited >= finish && waited < finish + 1500 && clean(2), m == Fake::Slow ? "running for too long: only this image goes to the pc" : "queued for too long: only this image goes to the pc");
+    }
+    for (Fake m : {Fake::Silent, Fake::WrongId}) {
+        nas.mode = m; before = nas.asked;
+        run(3, Format::Webp);
+        const long long waited = when(0, State::Working, L"保存中（PC）") - when(0, State::Working, L"保存中（NAS）"); Print(std::to_wstring(waited) + L" ms");
+        Expect(saved(0, L"PC") && saved(1, L"PC") && saved(2, L"PC") && reasons.size() == 1 && Has(reasons[0], L"NASが応答しないため") && waited >= answer && waited < answer + 1500 && when(1, State::Working, L"保存中（NAS）") < 0 && clean(3), m == Fake::Silent ? "no answer: this image and the rest go to the pc, the request is withdrawn" : "a status for another id is no answer");
+    }
+    {   // 80MPはちょうどまで。超えたら、A:に触る前に断る
+        Nas direct; direct.answer = 300; nas.mode = Fake::Silent; before = (int)List(inbox).size();
+        auto refused = [&](Size size) { try { NasSave(direct, src + L"\\絵1.png", dir + L"\\x.tmp", size, Format::Webp, src + L"\\絵1.png", cancel); } catch (const NasUnavailable& e) { Print(e.shown + L" / " + e.detail); return !e.rest && Has(e.shown, L"80MPを超える"); } return false; };
+        cancel = false;
+        Expect(refused({10240, 8193}) && List(inbox).empty(), "more than 80 megapixels: refused before the request");
+        Expect(!refused({10240, 8192}) && List(inbox).empty(), "exactly 80 megapixels is asked for");
+    }
+    {   // 1枚目の変換が終わらない間に、拡大は3枚目まで進み、そこで待つ
+        nas.mode = Fake::Good; nas.hold = true; finish = 60000;
+        ULONGLONG third = 0; long long released = 0; std::thread release;
+        hook = [&](const Event& e) { if (e.i == 2 && e.state == State::Scaled) { third = e.at; release = std::thread([&] { Sleep(1500); released = (long long)third + 1500; nas.hold = false; }); } };
+        run(4, Format::Webp); hook = nullptr; release.join();
+        for (size_t i = 0; i < 4; ++i) Print(std::to_wstring(i + 1) + L": scaling " + std::to_wstring(when(i, State::Working, L"拡大中")) + L" scaled " + std::to_wstring(when(i, State::Scaled, L"")) + L" saving " + std::to_wstring(when(i, State::Working, L"保存中")) + L" done " + std::to_wstring(when(i, State::Done, L"")) + L" ms");
+        Expect(when(1, State::Scaled, L"") < when(0, State::Done, L"") && when(2, State::Scaled, L"") < when(0, State::Done, L"") && saved(3, L"NAS") && clean(4), "the next images are scaled while one is being converted");
+        Expect(when(3, State::Working, L"準備中") >= released && when(3, State::Working, L"準備中") >= when(0, State::Done, L""), "scaling waits while two images are waiting to be saved");
+    }
+    nas.hold = true; nas.removed = 0;   // 変換中と保存待ちがあるときに中止
+    ULONGLONG stopped = 0;
+    hook = [&](const Event& e) { if (e.i == 1 && e.state == State::Scaled) { stopped = GetTickCount64(); cancel = true; } };
+    run(5, Format::Webp); hook = nullptr;
+    Print(std::to_wstring(GetTickCount64() - stopped) + L" ms");
+    Expect(GetTickCount64() - stopped < 4000 && results[0].path.empty() && when(0, State::Stopped, L"") >= 0 && when(1, State::Stopped, L"") >= 0 && nas.removed == 1 && clean(0), "cancel: the nas is told, nothing is left in either place");
+    nas.mode = Fake::Silent;
+    hook = [&](const Event& e) { if (e.text == L"保存中（NAS）") { Sleep(300); cancel = true; } };
+    run(2, Format::Webp); hook = nullptr;
+    Expect(clean(0), "cancel before any answer: the request is withdrawn");
+    {   // 返事のあとで止まったNASは、取り消しても消してくれない
+        nas.mode = Fake::Slow; finish = 1500;
+        hook = [&](const Event& e) { if (e.text == L"保存中（PC）") nas.mode = Fake::Silent; };
+        run(1, Format::Webp); hook = nullptr;
+        Expect(saved(0, L"PC") && clean(1), "a nas that dies halfway: the request is removed all the same");
+    }
+    Expect(nas.orderly, "every request followed the protocol");
+    nas.mode = Fake::Vanish; nas.hold = false;   // 最後に、途中でA:がなくなる
+    run(3, Format::Webp);
+    Expect(!Exists(L"A:\\") && saved(0, L"PC") && saved(1, L"PC") && saved(2, L"PC") && reasons.size() == 1 && Has(reasons[0], L"A:\\ が使えないため") && List(to).size() == 3, "A: vanishes halfway: this image and the rest go to the pc");
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc < 2) return 2;
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -409,6 +643,7 @@ int wmain(int argc, wchar_t** argv) {
     if (argc > 2) {
         if (std::wstring(argv[2]) == L"avif") Avif(dir);
         else if (std::wstring(argv[2]) == L"place" || std::wstring(argv[2]) == L"noplace") Place(dir, argv[2][0] == L'p');
+        else if (std::wstring(argv[2]) == L"nodrive" || std::wstring(argv[2]) == L"nas" || std::wstring(argv[2]) == L"worker") Convert(dir, argv[2]);
         else Devices(dir, argv[2], argc > 3 ? argv[3] : L"");
         printf("%d failure(s)\n", failures);
         return failures != 0;

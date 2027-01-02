@@ -41,9 +41,9 @@ LIBS="build/libwebp.a build/libavif.a build/aom/libaom.a -lole32 -loleaut32 -lwi
 x86_64-w64-mingw32-windres -I src src/app.rc build/app.o
 mkdir -p build/cpu
 M=$(dirname "$(command -v x86_64-w64-mingw32-clang)")/../x86_64-w64-mingw32
-$CXX -s -mwindows src/Main.cpp src/Upscale.cpp src/Image.cpp build/app.o -o build/snowshell-lite.exe $LIBS
-$CXX -s src/Check.cpp src/Upscale.cpp src/Image.cpp build/app.o -o build/gpu-check.exe $LIBS
+$CXX -s -mwindows src/Main.cpp src/Upscale.cpp src/Nas.cpp src/Image.cpp build/app.o -o build/snowshell-lite.exe $LIBS
+$CXX -s src/Check.cpp src/Upscale.cpp src/Nas.cpp src/Image.cpp build/app.o -o build/gpu-check.exe $LIBS
 $CXX -s -Wno-unused-parameter -I$N/src -Ibuild/ncnn/src src/EsrganCpu.cpp src/Image.cpp build/ncnn/src/libncnn.a "$M/lib/libomp.dll.a" -o build/cpu/realesrgan-cpu.exe $LIBS
 x86_64-w64-mingw32-clang -s -Os -shared -nostdlib src/novulkan.c -o build/cpu/vulkan-1.dll
 cp "$M/bin/libomp.dll" build/cpu/
-[ "${1:-}" != test ] || $CXX -I src tests/test.cpp src/Upscale.cpp src/Image.cpp -o build/test.exe $LIBS
+[ "${1:-}" != test ] || $CXX -I src tests/test.cpp src/Upscale.cpp src/Nas.cpp src/Image.cpp -o build/test.exe $LIBS

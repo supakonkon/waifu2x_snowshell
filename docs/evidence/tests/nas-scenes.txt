@@ -1,0 +1,187 @@
+worker.py 1.11と、本体のUpscaleAll()との通し。左の数字は開始からの秒数。
+「inbox」は、終わったあとの temp/snowshell の中身。
+
+######## PCの内蔵ドライブ（C:）の画像2枚を「小さい方」で
+== app
+    0.0  1  準備中
+    0.6  1  拡大中
+    9.3  1 scaled
+    9.3  2  準備中
+    9.3  1  保存中（NAS）
+    9.4  2  拡大中
+   12.6  1 DONE WebP 250KB（AVIFは275KB） [NAS] C:\絵\内蔵1_esrgan-fast_x2.webp
+   17.5  2 scaled
+   17.5  2  保存中（NAS）
+   21.9  2 DONE WebP 250KB（AVIFは275KB） [NAS] C:\絵\内蔵2_esrgan-fast_x2.webp
+   21.9  end
+== worker
+SNOWSHELL_START 'f19f4f0aea4c4443807baec000f318b8' smaller 640x480
+SNOWSHELL_END 'f19f4f0aea4c4443807baec000f318b8' {'state': 'completed', 'output': 'output.webp', 'webp_bytes': 250494, 'avif_bytes': 274946}; 2.1s
+SNOWSHELL_START '59b72af4759290409b38d6f66cad2062' smaller 640x480
+SNOWSHELL_END '59b72af4759290409b38d6f66cad2062' {'state': 'completed', 'output': 'output.webp', 'webp_bytes': 250494, 'avif_bytes': 274946}; 1.1s
+== in
+x.png
+== inbox: []
+
+######## 変換中に中止
+== app
+    0.0  1  準備中
+    1.3  1  拡大中
+   92.8  1 scaled
+   92.8  2  準備中
+   92.8  1  保存中（NAS）
+   92.9  2  拡大中
+-- cancel
+  100.6  2 stopped
+  100.6  1 stopped
+  101.9  end
+== worker
+SNOWSHELL_START 'd9b35785243b9144956ee4205223f31f' smaller 2700x2100
+SNOWSHELL_CANCELLED 'd9b35785243b9144956ee4205223f31f' 3.2s
+SNOWSHELL_DELETED 'd9b35785243b9144956ee4205223f31f'
+== in
+1.png
+2.png
+== inbox: []
+
+######## ワーカーの変換処理を途中で強制終了（failedが返る）
+== app
+    0.0  1  準備中
+    1.4  1  拡大中
+   87.9  1 scaled
+   87.9  2  準備中
+   87.9  1  保存中（NAS）
+   87.9  2  拡大中
+   94.8  !! NASで変換できなかった画像は、 / NASからの知らせ：変換が途中で止まりました（メモリ不足の可能性があります）
+   94.8  1  保存中（PC）
+  105.5  2 scaled
+  116.5  1 DONE AVIF 3.9MB（WebPは4.7MB） [PC] 1_esrgan-fast_x3.avif
+  116.5  2  保存中（NAS）
+  121.2  2 DONE WebP 576KB（AVIFは643KB） [NAS] 2_esrgan-fast_x3.webp
+  121.3  end
+== worker
+SNOWSHELL_START 'a82a8b7fae9ebe4a87d3197ab8e39da4' smaller 2700x2100
+SNOWSHELL_END 'a82a8b7fae9ebe4a87d3197ab8e39da4' {'state': 'failed', 'error': '変換が途中で止まりました（メモリ不足の可能性があります）'}; 2.2s
+SNOWSHELL_DELETED 'a82a8b7fae9ebe4a87d3197ab8e39da4'
+SNOWSHELL_START 'a7c07cd679ebd848b9655ef58e9b6a98' smaller 960x720
+SNOWSHELL_END 'a7c07cd679ebd848b9655ef58e9b6a98' {'state': 'completed', 'output': 'output.webp', 'webp_bytes': 575610, 'avif_bytes': 643201}; 3.3s
+== in
+1.png
+1_esrgan-fast_x3.avif
+2.png
+2_esrgan-fast_x3.webp
+== inbox: []
+
+######## 返事のあとでワーカーを停止（SIGSTOP）。5分と15秒は本物の待ち時間。最後にワーカーを再開
+== app
+    0.0  1  準備中
+    0.8  1  拡大中
+   12.1  1 scaled
+   12.1  1  保存中（NAS）
+   12.1  2  準備中
+   12.2  2  拡大中
+   21.8  2 scaled
+   21.8  3  準備中
+   21.8  3  拡大中
+   30.7  3 scaled
+  313.3  !! 5分たっても終わらない画像は、 / NASでの変換が5分たっても終わらないので、取り消しました。
+  313.3  1  保存中（PC）
+  313.6  1 DONE WebP 250KB [PC] 1_esrgan-fast_x2.webp
+  313.6  2  保存中（NAS）
+  329.1  !! NASが応答しないため、 / 依頼から15秒たっても、NASのworker-pythonから返事がありません。残りの画像もNASに頼みません。次に開始したときに、また試します。
+  329.1  2  保存中（PC）
+  329.6  2 DONE WebP 250KB [PC] 2_esrgan-fast_x2.webp
+  329.6  3  保存中（PC）
+  329.9  3 DONE WebP 250KB [PC] 3_esrgan-fast_x2.webp
+  336.0  end
+== worker
+SNOWSHELL_START 'c929fba47c0af547a5b4ec719014487d' webp 640x480
+SNOWSHELL_END 'c929fba47c0af547a5b4ec719014487d' {'state': 'failed', 'error': "内部エラー：FileNotFoundError [Errno 2] No such file or directory: 'c929fba47c0af547a5b4ec719014487d'"}; 324.0s
+== in
+1.png
+1_esrgan-fast_x2.webp
+2.png
+2_esrgan-fast_x2.webp
+3.png
+3_esrgan-fast_x2.webp
+== inbox: []
+
+######## ワーカーを止めた状態で開始
+== app
+    0.0  1  準備中
+    1.8  1  拡大中
+   22.0  1 scaled
+   22.1  1  保存中（NAS）
+   22.1  2  準備中
+   22.2  2  拡大中
+   37.6  !! NASが応答しないため、 / 依頼から15秒たっても、NASのworker-pythonから返事がありません。残りの画像もNASに頼みません。次に開始したときに、また試します。
+   37.6  1  保存中（PC）
+   39.4  1 DONE AVIF 158KB（WebPは250KB） [PC] 1_esrgan-fast_x2.avif
+   41.0  2 scaled
+   41.0  3  準備中
+   41.0  2  保存中（PC）
+   41.1  3  拡大中
+   42.4  2 DONE AVIF 158KB（WebPは250KB） [PC] 2_esrgan-fast_x2.avif
+   59.5  3 scaled
+   59.6  3  保存中（PC）
+   60.8  3 DONE AVIF 158KB（WebPは250KB） [PC] 3_esrgan-fast_x2.avif
+   60.8  end
+== worker
+== in
+1.png
+1_esrgan-fast_x2.avif
+2.png
+2_esrgan-fast_x2.avif
+3.png
+3_esrgan-fast_x2.avif
+== inbox: []
+
+######## 変換中にA:を外す
+== app
+    0.0  1  準備中
+    1.3  1  拡大中
+  116.0  1 scaled
+  116.0  2  準備中
+  116.0  1  保存中（NAS）
+  116.1  2  拡大中
+  126.2  !! A:\ が使えないため、 / A:\ が見つかりません。残りの画像もNASに頼みません。次に開始したときに、また試します。
+  126.2  1  保存中（PC）
+  142.3  2 scaled
+  156.9  1 DONE AVIF 3.9MB（WebPは4.7MB） [PC] 1_esrgan-fast_x3.avif
+  157.0  2  保存中（PC）
+  159.3  2 DONE AVIF 463KB（WebPは576KB） [PC] 2_esrgan-fast_x3.avif
+  159.3  end
+== worker
+SNOWSHELL_START '288b7a53361f7c4296c222412e2708d2' smaller 2700x2100
+SNOWSHELL_END '288b7a53361f7c4296c222412e2708d2' {'state': 'completed', 'output': 'output.webp', 'webp_bytes': 4729834, 'avif_bytes': 5413800}; 16.2s
+== in
+1.png
+1_esrgan-fast_x3.avif
+2.png
+2_esrgan-fast_x3.avif
+== inbox: [288b7a53361f7c4296c222412e2708d2]
+
+######## 1枚目が80MP超え（9200×9200）
+== app
+    0.1  1  準備中
+    3.0  1  拡大中
+  421.3  1 scaled
+  421.3  2  準備中
+  421.4  2  拡大中
+  421.4  1  保存中（NAS）
+  421.4  !! 80MPを超える画像は、 / この画像は80.72MPです。NASで変換できるのは80MPまでです。
+  421.4  1  保存中（PC）
+  430.9  2 scaled
+  490.8  1 DONE AVIF 57.0MB [PC] 1_esrgan-fast_x4.avif
+  490.8  2  保存中（NAS）
+  493.6  2 DONE AVIF 1.1MB [NAS] 2_esrgan-fast_x4.avif
+  493.6  end
+== worker
+SNOWSHELL_START 'ffa79d9e83681d4b81d1ab441b158bcc' avif 1280x960
+SNOWSHELL_END 'ffa79d9e83681d4b81d1ab441b158bcc' {'state': 'completed', 'output': 'output.avif', 'avif_bytes': 1121382}; 2.0s
+== in
+1.png
+1_esrgan-fast_x4.avif
+2.png
+2_esrgan-fast_x4.avif
+== inbox: []
