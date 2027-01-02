@@ -76,16 +76,16 @@ struct Folder {   // 自分で作った画像だけを入れ、終わったら�
 
 struct Tally { unsigned good = 0, cpu = 0, bad = 0; };
 
-void Measure(size_t algorithm, const std::wstring& gpu, const std::wstring& input, const Folder& folder, Tally& tally) {
+void Measure(size_t algorithm, bool cpu, const std::wstring& input, const Folder& folder, Tally& tally) {
     const Algorithm& a = Algorithms()[algorithm];
     Settings s;
     s.algorithm = algorithm;
     s.noise = a.noises[a.defaultNoise].level;
-    s.gpu = gpu;
+    s.cpu = cpu;
     Batch batch;
     const std::atomic<bool> cancel{false};
     std::wstring steps, last;
-    auto trace = [&] { if (!steps.empty() && gpu != L"-1") Line(L"    経過 " + steps); };
+    auto trace = [&] { if (!steps.empty() && !cpu) Line(L"    経過 " + steps); };
     const ULONGLONG start = GetTickCount64();
     try {
         const Result r = Upscale({input, L""}, s, cancel, batch, [&](const std::wstring& t) {
@@ -95,7 +95,7 @@ void Measure(size_t algorithm, const std::wstring& gpu, const std::wstring& inpu
             if (t.find(L"拡大中") != std::wstring::npos) last = step;
         });
         const double seconds = (GetTickCount64() - start) / 1000.0, difference = Difference(input, r.path, folder.path + L"\\back.png");
-        const bool good = difference < 12, wanted = gpu == L"-1" || !r.cpu;
+        const bool good = difference < 12, wanted = cpu || !r.cpu;
         ++(!good ? tally.bad : wanted ? tally.good : tally.cpu);
         Line(std::wstring(!good ? L"[異常] " : wanted ? L"[成功] " : L"[CPUに切替] ") + a.label);
         Line(L"    装置 " + r.device + L" / " + Fixed(seconds) + L" 秒 / 元画像との平均差 " + Fixed(difference) + (good ? L"" : L"（大きすぎるため画像が壊れている疑い）"));
@@ -148,11 +148,11 @@ int wmain(int argc, wchar_t** argv) {
         Line(L"  自動で使う装置： " + (gpu ? gpu->name : std::wstring(L"CPU")));
         Line(L"");
         Line(L"■ 自動（" + std::to_wstring(large.w) + L"×" + std::to_wstring(large.h) + L" を2倍）");
-        if (gpu) for (size_t i = 0; i < Algorithms().size(); ++i) Measure(i, L"", big, folder, onGpu);
+        if (gpu) for (size_t i = 0; i < Algorithms().size(); ++i) Measure(i, false, big, folder, onGpu);
         else Line(L"  使えるGPUがないため省略");
         Line(L"");
         Line(L"■ CPU指定（" + std::to_wstring(small.w) + L"×" + std::to_wstring(small.h) + L" を2倍）");
-        for (size_t i = 0; i < Algorithms().size(); ++i) Measure(i, L"-1", little, folder, onCpu);
+        for (size_t i = 0; i < Algorithms().size(); ++i) Measure(i, true, little, folder, onCpu);
         Line(L"");
         Line(L"■ まとめ");
         if (gpu) Line(L"  GPU： 成功 " + std::to_wstring(onGpu.good) + L"、CPUに切替 " + std::to_wstring(onGpu.cpu) + L"、失敗・異常 " + std::to_wstring(onGpu.bad));

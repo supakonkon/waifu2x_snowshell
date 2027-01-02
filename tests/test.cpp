@@ -154,30 +154,15 @@ void Devices(const std::wstring& dir, const std::wstring& what, const std::wstri
         }
         const std::wstring odd = dir + L"\\odd.png";
         Make(odd, 451, 101, true);
-        for (const wchar_t* device : {L"", L"-1"}) {   // 分割され、しかも奇数
-            begin(); s = {}; s.algorithm = A.size() - 1; s.gpu = device;
+        for (bool cpu : {false, true}) {   // 分割され、しかも奇数
+            begin(); s = {}; s.algorithm = A.size() - 1; s.cpu = cpu;
             const Result r = run(s, odd);
-            Expect(r.cpu == !s.gpu.empty() && !r.path.empty() && ReadSize(r.path) == Size{902, 202} && Corners(r.path) == "R-BW", "animesharpv4: odd size, tiled, transparent");
+            Expect(r.cpu == cpu && !r.path.empty() && ReadSize(r.path) == Size{902, 202} && Corners(r.path) == "R-BW", "animesharpv4: odd size, tiled, transparent");
         }
-        begin(); s = {}; s.gpu = L"0"; s.gpuName = gpus[0].name;
-        Expect(run(s, in).device == gpus[0].name, "explicit integrated gpu is respected");
-        begin(); s.gpuName = L"AMD Radeon";   // 番号だけ合う別のGPUを使わない
-        Result r = run(s, in);
-        Expect(good(r, {128, 96}) && r.cpu && Has(r.note, L"指定したGPUが見つかりません"), "missing explicit gpu falls to cpu with a reason");
         set("swap");   // Real-CUGANだけ並びが逆
-        for (size_t g : {0, 1}) {
-            begin(); s = {}; s.algorithm = 3; s.gpu = gpus[g].id; s.gpuName = gpus[g].name;
-            r = run(s, in);
-            Expect(good(r, {128, 96}) && r.device == gpus[g].name && batch.gpu.id == gpus[1 - g].id, "explicit gpu is found by name when the engine orders gpus differently");
-        }
-        set("twins");
-        const auto twins = ListGpus();
-        Expect(twins.size() == 2 && twins[0].name == twins[1].name, "two gpus with one name");
-        for (size_t g : {0, 1}) {
-            begin(); s = {}; s.algorithm = 3; s.gpu = twins[g].id; s.gpuName = twins[g].name;
-            r = run(s, in);
-            Expect(good(r, {128, 96}) && r.device == name && batch.gpu.id == twins[g].id, "the number decides between gpus of the same name");
-        }
+        begin(); s = {}; s.algorithm = 3;
+        const Result r = run(s, in);
+        Expect(good(r, {128, 96}) && r.device == name && batch.gpu.id == gpus[0].id, "the discrete gpu is found when the engine orders gpus differently");
     } else if (what == L"none") {
         const auto gpus = ListGpus();
         Expect(!PickGpu(gpus), "no usable gpu");
@@ -189,7 +174,7 @@ void Devices(const std::wstring& dir, const std::wstring& what, const std::wstri
             r = run(s, strip);
             Expect(r.cpu && !r.path.empty() && ReadSize(r.path) == Size{900, 200} && Corners(r.path) == "R-BW", "tiled transparency on cpu");
         }
-        begin(); s = {}; s.gpu = L"-1"; s.tta = true;
+        begin(); s = {}; s.cpu = true; s.tta = true;
         const Result r = run(s, in);
         Expect(good(r, {128, 96}) && r.note == L"CPUではTTAなし" && devices == L"CPU|", "explicit cpu, tta reported as ignored");
         begin(); s = {}; s.algorithm = 6;
@@ -213,7 +198,7 @@ void Devices(const std::wstring& dir, const std::wstring& what, const std::wstri
         set("gone");
         Result r = run(s, in);
         Expect(good(r, {128, 96}) && r.cpu && Has(r.note, L"使えなくなり") && !Has(seen, L"再試行"), "vanished gpu switches to cpu without pointless retries");
-        Expect(Has(devices, (name + L"|!CPUに切り替えました（とても遅くなります）。" + name).c_str()), "device change is announced, the important part first");
+        Expect(Has(devices, (name + L"|!GPUが使えなくなり、残りもCPUで処理（とても遅い）\n").c_str()), "device change is announced, the important part first");
         r = run(s, in);
         Expect(good(r, {128, 96}) && r.cpu && Has(r.note, L"使えなくなり") && !Has(seen, L"再試行") && !Has(seen, L"確認中"), "rest of the batch goes straight to cpu");
         begin(); set("ok");
@@ -222,14 +207,13 @@ void Devices(const std::wstring& dir, const std::wstring& what, const std::wstri
         for (size_t i : {(size_t)0, (size_t)3, (size_t)7}) {
             set("allow 2"); begin();
             s = {}; s.algorithm = i;
-            if (i == 7) s.gpu = L"0", s.gpuName = name;   // 明示選択でも同じ
             Result r = run(s, in);
             Expect(good(r, {128, 96}) && r.cpu && Has(seen, L"分割128") && Has(seen, L"分割64") && Has(r.note, L"この画像だけCPU"), "device lost: smaller tiles, then cpu for this image");
-            Expect(!batch.gpu.id.empty() && Has(devices, (name + L"|!CPUに切り替えました（とても遅くなります）。").c_str()), "one failure does not write the gpu off");
+            Expect(!batch.gpu.id.empty() && Has(devices, (name + L"|!GPUが一時的に使えないため、この画像だけCPUで処理（とても遅い）\n").c_str()), "one failure does not write the gpu off");
             devices.clear();
             r = run(s, in);
             Expect(good(r, {128, 96}) && r.cpu && Has(seen, L"分割64") && Has(r.note, L"使えなくなり") && batch.gpu.id.empty(), "second failure in a row writes the gpu off");
-            Expect(devices.find(name + L"|!CPUに切り替えました（とても遅くなります）。") == 0, "gpu shown while trying, then cpu");
+            Expect(devices.find(name + L"|!GPUが使えなくなり、残りもCPUで処理（とても遅い）\n") == 0, "gpu shown while trying, then cpu");
             set("ok");
             r = run(s, in);
             Expect(good(r, {128, 96}) && r.cpu && !Has(seen, L"再試行") && !Has(seen, L"確認中"), "no more gpu attempts in the batch");
@@ -239,7 +223,7 @@ void Devices(const std::wstring& dir, const std::wstring& what, const std::wstri
             devices.clear();
             set("allow 2");
             Result r = run(s, in);
-            Expect(good(r, {128, 96}) && r.cpu && Has(r.note, L"この画像だけCPU") && Has(devices, L"!CPUに切り替えました（とても遅くなります）。"), "sample fails too: only this image goes to cpu");
+            Expect(good(r, {128, 96}) && r.cpu && Has(r.note, L"この画像だけCPU") && Has(devices, L"!GPUが一時的に使えないため、この画像だけCPUで処理（とても遅い）\n"), "sample fails too: only this image goes to cpu");
             devices.clear();
             set("ok");
             r = run(s, in);
@@ -261,14 +245,14 @@ void Devices(const std::wstring& dir, const std::wstring& what, const std::wstri
         s.algorithm = 1;
         Result r = run(s, large);
         Expect(good(r, {48000, 128}) && r.cpu && Has(r.note, L"この画像は"), "image-specific failure goes to cpu");
-        Expect(!batch.gpu.id.empty() && !batch.misses && Has(devices, (name + L"|!CPUに切り替えました（とても遅くなります）。この画像は").c_str()), "gpu is not written off, cpu and its reason are shown");
+        Expect(!batch.gpu.id.empty() && !batch.misses && Has(devices, (name + L"|!この画像はGPUで処理できないため、CPUで処理（とても遅い）\n").c_str()), "gpu is not written off, cpu and its reason are shown");
         devices.clear();
         r = run(s, in);
         Expect(good(r, {128, 96}) && r.device == name && r.note.empty() && devices == name + L"|", "next image is back on the gpu, and so is the display");
     } else if (what == L"large") {   // 4倍のモデルで48メガピクセルを作ってから縮小する、いちばんメモリを使う経路
         const std::wstring photo = dir + L"\\large.png";
         Make(photo, 2000, 1500, false);
-        s.algorithm = 7; s.gpu = L"-1"; s.target = {false, 3.5};
+        s.algorithm = 7; s.cpu = true; s.target = {false, 3.5};
         Result r;
         try { r = Upscale({photo, L""}, s, cancel, batch, [](const std::wstring&) {}); } catch (const ImageError& e) { Print(e.message); }
         Expect(good(r, {7000, 5250}), "2000x1500 through a 8000x6000 intermediate");
@@ -295,7 +279,7 @@ void Avif(const std::wstring& dir) {
     Settings s; s.target = {false, 2}; s.noise = 0;
     for (const auto& in : {jp, alpha}) {
         s.format = Format::Avif; r = run(in, s);
-        Expect(Ends(r, L".avif") && saved.empty(), "avif output");
+        Expect(Ends(r, L".avif") && saved.find(L"AVIF ") == 0 && !Has(saved, L"（"), "avif output, and says its size");
         const int farthest = Farthest(r, run(in, (s.format = Format::Png, s)));
         Print(L"farthest " + std::to_wstring(farthest));
         Expect(farthest <= 12 && HasAlpha(r) == (in == alpha), "avif output is close to png output, transparency identical");
@@ -512,9 +496,8 @@ int wmain(int argc, wchar_t** argv) {
     const auto gpus = ListGpus();
     for (const Gpu& g : gpus) printf("     gpu %ls: %ls\n", g.id.c_str(), g.name.c_str());
     s = {}; s.noise = 0; s.target = {false, 2};
-    if (!gpus.empty()) { s.gpu = gpus[0].id; s.gpuName = gpus[0].name; Expect(run(jp, s) != L"!", "explicit gpu"); }
     Expect(!gpus.empty(), "gpu listed");
-    s.gpu = L"-1";
+    s.cpu = true;
     for (size_t i = 0; i < A.size(); ++i) {
         s.algorithm = i; s.noise = A[i].noises.back().level;
         r = run(jp, s);

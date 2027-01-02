@@ -11,7 +11,7 @@ const unsigned WebpMaxEdge = 16383;
 const unsigned AvifMaxEdge = 32768, AvifMaxPixels = 16384 * 16384;   // これより大きいと、libavifを使うソフトの既定の設定では開けない
 
 struct ImageError { std::wstring message; };
-struct Saved { Format format; std::wstring note; };   // 実際の形式。noteはSmallerのときの両方のサイズなど
+struct Saved { Format format; std::wstring note; };   // 実際の形式。noteは形式とサイズ。Smallerのときは（）の中にもう一方のサイズなど
 
 std::wstring WindowsError(DWORD code);
 Size ReadSize(const std::wstring& path);   // 向き情報を反映した大きさ
