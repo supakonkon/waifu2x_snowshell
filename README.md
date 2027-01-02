@@ -2,6 +2,11 @@
 
 [waifu2x_snowshell](https://github.com/YukihoAA/waifu2x_snowshell)（MIT、`a204b97`）からの派生。静止画の拡大と、背景の透過を行うWindows 10/11用GUI。通信はしない（変換や透過をNASに頼むときも、`A:\` にファイルを置いて受け取るだけ）。
 
+- **ライセンスと配布物**：このリポジトリのソースコードと自作バイナリ（`snowshell-lite.exe`、`gpu-check.exe`、`cpu/realesrgan-cpu.exe`、`cpu/vulkan-1.dll`）は [MIT License](LICENSE)。GitHub Releasesで配布するZIPには、外部エンジン（MIT / BSD-3-Clause）と、変換済みモデル `2x-AnimeSharpV4`（作者は [Kim2091](https://github.com/Kim2091/Kim2091-Models/releases/tag/2x-AnimeSharpV4)、[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)。ONNXからncnnに変換し、一部の層を変えている）も入っている。**このため、モデルを含む配布ZIPの利用と再配布は非営利（NonCommercial）に限る。** `engines/realcugan/models-nose-animesharpv4/` フォルダーを除けば、MIT / BSD-3-Clause / Apache-2.0系のみになる。詳しくは同梱の `licenses/animesharpv4.txt` と、[下の節](#animesharpv4のライセンス)。
+- **動作要件**：Windows 10 / 11（x64）と、**Microsoft Visual C++ 2015–2022 再頒布可能パッケージ（x64）**。同梱の公式エンジンが使うため。`vcomp140.dll` などのVisual C++ランタイムは、配布ZIPに入れていない。
+
+ウィンドウの上のタブで「画像」と「音源」を切り替える。「画像」の使い方は次のとおりで、「音源」は[音源の監査](#音源の監査)。
+
 1. 画像かフォルダーをウィンドウへドロップ
 2. 右の設定欄で、上から順に「拡大」（アルゴリズムとノイズ除去）、「大きさ」（倍率、長辺、短辺、MPのどれか）、「保存」（形式、変換する場所、保存先）を選ぶ
 3. 「拡大開始」を押す（Enterでも始まる。途中でやめるときは、同じ場所の「中止」かEsc。一覧から外すときはDelete）
@@ -78,6 +83,17 @@ GTX 1050 TiのWindows PCでは、GPUとCPUの全アルゴリズムが成功し�
 
 実行する場所は、このPC（GPUを使い、動かなければCPU）かNAS（`worker-python` 1.12以降。NASのGPUを使い、動かなければCPU。NASが使えなければこのPC）。モデルごとの特徴、速さ、出所は [docs/cutout.md](docs/cutout.md)。
 
+## 音源の監査
+
+「音源」のタブは、音源に残っている帯域を調べる。音源かフォルダーをドロップして「監査開始」を押す。
+
+- 残っている実効周波数と、高域の遮断の有無を表示する
+- 複数の音源は、高域がどれだけ残っているかを比べる（32件まで）
+- 周波数スペクトルを重ねて表示する
+- 結果はJSONで保存できる
+
+解析は、`A:\` を通してNASの `worker-python` 1.14以降が行う。元のファイルは変更しない。指標と判定の条件は [docs/audio.md](docs/audio.md)。
+
 ## ビルド
 
 [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) の `bin` をPATHに入れて `./build.sh`。CMakeとNinja、NASMも使う。libwebp、ncnn、libavif、libaomはsubmoduleで、初回に自動で取得する。`./build.sh test` で `build/test.exe` も作る。`tests/run.sh` は、GPUあり・なし・途中の故障や、NASの返事の有無などをWineで再現して確かめる。項目 `worker` を指定すると、本物の `worker-python` とのやり取りも試せる。`./package.sh <公式配布ZIPのフォルダー> <変換したモデルのフォルダー> <透過のモデルのフォルダー>` は、ZIPとモデルのSHA-256を照合して下の配置を組み立て、`dist/` にZIPを作る。同梱物のライセンス文も `licenses/` に入れる（[一覧と出所](docs/licenses/README.md)）。
@@ -88,9 +104,11 @@ GTX 1050 TiのWindows PCでは、GPUとCPUの全アルゴリズムが成功し�
 - `engines/realcugan/` ← [realcugan-ncnn-vulkan 20220728](https://github.com/nihui/realcugan-ncnn-vulkan/releases/tag/20220728)（ZIPのSHA-256: `c6e08d46c11704b1e3a1ada9ddd591cb5005f52f132136c8633ba25def400e01`）
 - `engines/realcugan/models-nose-animesharpv4/` ← `tools/animesharpv4.py` の出力（[手順とSHA-256](docs/animesharpv4.md)）
 - `engines/cutout-ggml/`、`engines/cutout-models/` ← [docs/cutout.md](docs/cutout.md)
-- `engines/realesrgan/` ← [Real-ESRGAN v0.2.5.0](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0) の `realesrgan-ncnn-vulkan-20220424-windows.zip` から、exe・`vcomp140.dll`・`models`（ZIPのSHA-256: `abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d`）
-- `cpu/` ← CPU処理用。`build/cpu/` の中身に、次の公式配布物のexeと `vcomp140.dll` を足す。モデルは `engines/` のものを使う
-  - `waifu2x-ncnn-vulkan.exe` と `vcomp140.dll` ← [waifu2x-ncnn-vulkan 20220728](https://github.com/nihui/waifu2x-ncnn-vulkan/releases/tag/20220728)（ZIPのSHA-256: `3f60ba0b26763c602cb75178c2051bf0c46f3cc9d13975a052a902773988a34b`）。20250915はCPU処理で異常終了するため
+- `engines/realesrgan/` ← [Real-ESRGAN v0.2.5.0](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0) の `realesrgan-ncnn-vulkan-20220424-windows.zip` から、exe・`models`（ZIPのSHA-256: `abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d`）
+- `cpu/` ← CPU処理用。`build/cpu/` の中身に、次の公式配布物のexeを足す。モデルは `engines/` のものを使う
+  - `waifu2x-ncnn-vulkan.exe` ← [waifu2x-ncnn-vulkan 20220728](https://github.com/nihui/waifu2x-ncnn-vulkan/releases/tag/20220728)（ZIPのSHA-256: `3f60ba0b26763c602cb75178c2051bf0c46f3cc9d13975a052a902773988a34b`）。20250915はCPU処理で異常終了するため
   - `realcugan-ncnn-vulkan.exe` ← 上と同じ realcugan-ncnn-vulkan 20220728
+
+公式配布物に付いている `vcomp140.dll` は置かない（`package.sh` もZIPから除く）。上の「動作要件」の再頒布可能パッケージのものを使う。
 
 `build/cpu/` の `realesrgan-cpu.exe` は、公式のReal-ESRGANにないCPU処理を [ncnn](https://github.com/Tencent/ncnn)（BSD-3-Clause）で行うもの。`vulkan-1.dll` は「GPUは0個」と答えるだけの代用品で、Vulkanが入っていないPCでも上の2つのexeを起動させる。`libomp.dll` はllvm-mingwの付属品（Apache-2.0 with LLVM Exceptions）。

@@ -32,15 +32,16 @@ cp -r build/cpu build/snowshell-lite.exe build/gpu-check.exe README.md LICENSE "
 cp docs/howto.txt "$out/HOWTO.txt"
 cp -r "$work"/waifu2x-ncnn-vulkan-20250915/* "$out/engines/waifu2x"
 cp -r "$work"/realcugan-ncnn-vulkan-20220728/* "$out/engines/realcugan"
+rm -f "$out/engines/waifu2x/vcomp140.dll" "$out/engines/realcugan/vcomp140.dll"   # Visual C++のランタイムは同梱しない
 mkdir "$out/engines/realcugan/models-nose-animesharpv4"
 cp "$sharp/up2x-no-denoise.param" "$sharp/up2x-no-denoise.bin" "$out/engines/realcugan/models-nose-animesharpv4/"
-cp -r "$work"/realesrgan-ncnn-vulkan-20220424/realesrgan-ncnn-vulkan.exe "$work"/realesrgan-ncnn-vulkan-20220424/vcomp140.dll "$work"/realesrgan-ncnn-vulkan-20220424/models "$out/engines/realesrgan/"
+cp -r "$work"/realesrgan-ncnn-vulkan-20220424/realesrgan-ncnn-vulkan.exe "$work"/realesrgan-ncnn-vulkan-20220424/models "$out/engines/realesrgan/"
 mkdir "$out/engines/cutout-ggml" "$out/engines/cutout-models"
 unzip -q -j "$zips/visioncpp-windows-x64-0.3.0.zip" 'bin/*' -d "$out/engines/cutout-ggml"
 unzip -q -p "$zips/visioncpp-windows-x64-0.3.0.zip" LICENSE > "$out/licenses/vision.cpp.txt"
 for f in BiRefNet-ToonOut-F16.gguf BiRefNet-F16.gguf; do cp "$cutout/$f" "$out/engines/cutout-models/"; done
 cp docs/cutout-models.txt "$out/engines/cutout-models/LICENSES.txt"
-cp "$work"/waifu2x-ncnn-vulkan-20220728/*/waifu2x-ncnn-vulkan.exe "$work"/waifu2x-ncnn-vulkan-20220728/*/vcomp140.dll \
+cp "$work"/waifu2x-ncnn-vulkan-20220728/*/waifu2x-ncnn-vulkan.exe \
     "$work"/realcugan-ncnn-vulkan-20220728/*/realcugan-ncnn-vulkan.exe "$out/cpu/"
 cp docs/licenses/* "$out/licenses/"   # どれが何のためのものかはREADME.md
 cp third_party/ncnn/LICENSE.txt "$out/licenses/ncnn.txt"

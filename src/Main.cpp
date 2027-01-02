@@ -71,6 +71,7 @@ std::wstring Text(int id) { wchar_t s[64] = {}; GetWindowTextW(Get(id), s, 64); 
 void SetLine(int id, const std::wstring& s, std::wstring full = L"") {
     SetWindowTextW(Get(id), s.c_str());
     TTTOOLINFOW tool = {};
+    tool.uFlags = TTF_IDISHWND;
     tool.cbSize = sizeof(tool);
     tool.hwnd = window;
     tool.uId = (UINT_PTR)Get(id);

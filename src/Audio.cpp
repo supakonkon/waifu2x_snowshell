@@ -148,6 +148,7 @@ COLORREF CellColor(const Item& i, int column) {
 void SetLine(int id, const std::wstring& s, std::wstring full) {
     SetWindowTextW(Get(id), s.c_str());
     TTTOOLINFOW tool = {};
+    tool.uFlags = TTF_IDISHWND;
     tool.cbSize = sizeof(tool);
     tool.hwnd = page;
     tool.uId = (UINT_PTR)Get(id);

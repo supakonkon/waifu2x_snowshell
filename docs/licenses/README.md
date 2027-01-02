@@ -25,4 +25,3 @@
 - 「自作のexe」と「本体」は、`snowshell-lite.exe`、`gpu-check.exe`、`cpu/realesrgan-cpu.exe`。
 - Snowshell Lite自身と派生元（MIT）は、ZIPのいちばん上の `LICENSE`。
 - waifu2x-ncnn-vulkanとrealcugan-ncnn-vulkanのexe（MIT、nihui）は、公式配布物に付いている `engines/waifu2x/LICENSE` と `engines/realcugan/LICENSE`。`cpu/` にある同名のexeも同じ文書。
-- `vcomp140.dll` は、公式配布物に付いているMicrosoftのVisual C++ランタイム。ライセンス文は付いていない。
