@@ -3,7 +3,10 @@
 set -eu
 cd "$(dirname "$0")"
 W=third_party/libwebp
-[ -e $W/src ] || git submodule update --init
+N=third_party/ncnn
+A=third_party/libavif
+O=third_party/aom
+[ -e $W/src ] && [ -e $N/src ] && [ -e $A/src ] && [ -e $O/av1 ] || git submodule update --init
 mkdir -p build/webp
 if [ ! -e build/libwebp.a ]; then
     # SIMD版は専用の命令セットで組み、実行時にCPUを見て選ばせる。
@@ -13,8 +16,34 @@ if [ ! -e build/libwebp.a ]; then
     done | xargs -P "$(nproc)" -I{} sh -c '{}'
     x86_64-w64-mingw32-ar rcs build/libwebp.a build/webp/*.o
 fi
-CXX="x86_64-w64-mingw32-clang++ -std=c++17 -O2 -Wall -Wextra -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -DNOMINMAX -static -municode -I$W/src"
-LIBS="build/libwebp.a -lole32 -loleaut32 -lwindowscodecs -luuid -lcomctl32 -lshell32 -lgdi32"
+if [ ! -e build/aom/libaom.a ]; then   # pthreadはWindows標準のスレッドで代用させる
+    cmake -S $O -B build/aom -G Ninja -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DAOM_TARGET_CPU=x86_64 -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_C_COMPILER=x86_64-w64-mingw32-clang -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-clang++ \
+        -DCMAKE_HAVE_LIBC_PTHREAD=0 -DCMAKE_HAVE_PTHREADS_CREATE=0 -DCMAKE_HAVE_PTHREAD_CREATE=0 -DTHREADS_HAVE_PTHREAD_ARG=0 -DENABLE_DOCS=0 -DENABLE_EXAMPLES=0 -DENABLE_TESTS=0 -DENABLE_TESTDATA=0 -DENABLE_TOOLS=0
+    ninja -C build/aom aom
+fi
+if [ ! -e build/libavif.a ]; then
+    mkdir -p build/avif
+    for c in $A/src/*.c $A/third_party/libyuv/source/*.c; do   # libyuvは最小限の写し
+        case $c in */codec_aom.c) ;; */codec_*) continue;; esac
+        echo "x86_64-w64-mingw32-clang -c -O2 -DNDEBUG -DAVIF_CODEC_AOM -DAVIF_CODEC_AOM_ENCODE -DAVIF_CODEC_AOM_DECODE -I$A/include -I$A/third_party/libyuv/include -I$O -Ibuild/aom $c -o build/avif/$(echo "$c" | tr '/' '_').o"
+    done | xargs -P "$(nproc)" -I{} sh -c '{}'
+    x86_64-w64-mingw32-ar rcs build/libavif.a build/avif/*.o
+fi
+if [ ! -e build/ncnn/src/libncnn.a ]; then   # CPU処理だけ使う
+    cmake -S $N -B build/ncnn -G Ninja -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_C_COMPILER=x86_64-w64-mingw32-clang -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-clang++ \
+        -DNCNN_VULKAN=OFF -DNCNN_INT8=OFF -DNCNN_BF16=OFF -DNCNN_BUILD_TOOLS=OFF -DNCNN_BUILD_EXAMPLES=OFF -DNCNN_BUILD_BENCHMARK=OFF
+    ninja -C build/ncnn
+fi
+CXX="x86_64-w64-mingw32-clang++ -std=c++17 -O2 -Wall -Wextra -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -DNOMINMAX -static -municode -I$W/src -I$A/include"
+LIBS="build/libwebp.a build/libavif.a build/aom/libaom.a -lole32 -loleaut32 -lwindowscodecs -luuid -lcomctl32 -lshell32 -lgdi32"
 x86_64-w64-mingw32-windres -I src src/app.rc build/app.o
+mkdir -p build/cpu
+M=$(dirname "$(command -v x86_64-w64-mingw32-clang)")/../x86_64-w64-mingw32
 $CXX -s -mwindows src/Main.cpp src/Upscale.cpp src/Image.cpp build/app.o -o build/snowshell-lite.exe $LIBS
+$CXX -s src/Check.cpp src/Upscale.cpp src/Image.cpp build/app.o -o build/gpu-check.exe $LIBS
+$CXX -s -Wno-unused-parameter -I$N/src -Ibuild/ncnn/src src/EsrganCpu.cpp src/Image.cpp build/ncnn/src/libncnn.a "$M/lib/libomp.dll.a" -o build/cpu/realesrgan-cpu.exe $LIBS
+x86_64-w64-mingw32-clang -s -Os -shared -nostdlib src/novulkan.c -o build/cpu/vulkan-1.dll
+cp "$M/bin/libomp.dll" build/cpu/
 [ "${1:-}" != test ] || $CXX -I src tests/test.cpp src/Upscale.cpp src/Image.cpp -o build/test.exe $LIBS

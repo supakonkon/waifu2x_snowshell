@@ -1,4 +1,7 @@
 #include "Upscale.h"
+#include <cstring>
+#include <memory>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -51,9 +54,61 @@ std::wstring FromUtf8(const std::string& s) {
     return w;
 }
 
-void RunEngine(const Algorithm& a, const std::wstring& arguments, const std::atomic<bool>& cancel,
+// エンジンのログに出るGPUの一覧。例: [0 NVIDIA GeForce GTX 1050 Ti]  queueC=...
+std::vector<Gpu> ParseGpus(const std::string& log) {
+    std::vector<Gpu> found;
+    for (size_t at = 0, end; at < log.size(); at = end + 1) {
+        end = log.find('\n', at);
+        const std::string line = log.substr(at, end - at);
+        const size_t space = line.find(' '), close = line.find("]  queueC=");
+        if (line[0] != '[' || close == std::string::npos || space > close) continue;
+        Gpu gpu;
+        gpu.id = FromUtf8(line.substr(1, space - 1));
+        gpu.name = FromUtf8(line.substr(space + 1, close - space - 1));
+        if (std::none_of(found.begin(), found.end(), [&](const Gpu& g) { return g.id == gpu.id; })) found.push_back(gpu);
+    }
+    return found;
+}
+
+// Vulkanから見えるGPUの名前と種類。Vulkanがない、使えるGPUがないときは空。
+std::vector<Gpu> QueryVulkan() {
+    // vulkan.hのうち使う部分だけ
+    struct InstanceInfo { int type; const void* next; unsigned flags; const void* application; unsigned layers; const char* const* layerNames; unsigned extensions; const char* const* extensionNames; };
+    struct Properties { unsigned api, driver, vendor, device; int type; char name[256]; BYTE rest[4096]; };   // 後半は使わないので余裕を持って取る
+    using Vk = void*;
+    std::vector<Gpu> found;
+    HMODULE dll = LoadLibraryExW(L"vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!dll) return found;
+    const auto create = (int (WINAPI*)(const InstanceInfo*, const void*, Vk*))(void*)GetProcAddress(dll, "vkCreateInstance");
+    const auto destroy = (void (WINAPI*)(Vk, const void*))(void*)GetProcAddress(dll, "vkDestroyInstance");
+    const auto enumerate = (int (WINAPI*)(Vk, unsigned*, Vk*))(void*)GetProcAddress(dll, "vkEnumeratePhysicalDevices");
+    const auto describe = (void (WINAPI*)(Vk, Properties*))(void*)GetProcAddress(dll, "vkGetPhysicalDeviceProperties");
+    InstanceInfo info = {};
+    info.type = 1;   // VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO
+    Vk instance = nullptr, devices[16];
+    unsigned count = 16;
+    if (create && destroy && enumerate && describe && create(&info, nullptr, &instance) == 0) {
+        if (enumerate(instance, &count, devices) >= 0)
+            for (unsigned i = 0; i < count; ++i) {
+                auto p = std::make_unique<Properties>();
+                describe(devices[i], p.get());
+                Gpu gpu;
+                gpu.name = FromUtf8(p->name);
+                // Direct3D経由の互換ドライバーは、同じGPUの本来のドライバーより後に回す
+                const bool indirect = gpu.name.compare(0, 20, L"Microsoft Direct3D12") == 0;
+                gpu.kind = p->type == 4 ? GpuKind::Software : indirect ? GpuKind::Other : p->type == 2 ? GpuKind::Discrete : p->type == 1 ? GpuKind::Integrated : GpuKind::Other;
+                found.push_back(gpu);
+            }
+        destroy(instance, nullptr);
+    }
+    FreeLibrary(dll);
+    return found;
+}
+
+void RunEngine(const Algorithm& a, bool cpu, const std::wstring& arguments, const std::atomic<bool>& cancel,
     const std::function<void(const std::wstring&)>& percent, std::string* log = nullptr) {
-    const std::wstring exe = EnginePath(a);
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);   // vulkan-1.dllがない、エンジンが落ちたなどでWindowsのダイアログを出さない
+    const std::wstring exe = EnginePath(a, cpu);
     const std::wstring folder = exe.substr(0, exe.find_last_of(L'\\'));
     SECURITY_ATTRIBUTES inherit = {sizeof(inherit), nullptr, TRUE};
     Handle read, write, nul, process, job;
@@ -133,6 +188,76 @@ std::wstring Publish(const std::wstring& temporary, const std::wstring& stem, co
     }
 }
 
+const std::vector<int> Tiles = {0, 128, 64};   // GPUの分割。0はエンジン任せ
+
+// 1回分の拡大。gpuは"-1"ならCPU。出力まで調べ、駄目ならImageErrorを投げる。
+void RunPass(const Algorithm& a, const Pass& pass, const std::wstring& gpu, int tile, bool tta, const std::wstring& in, const std::wstring& out, Size size,
+    const std::atomic<bool>& cancel, const std::function<void(const std::wstring&)>& percent) {
+    const bool cpu = gpu == L"-1";
+    // 公式エンジンのCPU処理は、透明ありの画像を2枚以上に分割すると落ちる。色だけを渡し、透明度は別に拡大して戻す。
+    const bool separate = cpu && !a.esrgan() && HasAlpha(in);
+    const std::wstring source = separate ? out + L".color.png" : in;
+    Size read;   // 読んだ画像の大きさ
+    if (separate) {
+        const auto pixels = ReadPixels(in, read);
+        WritePixels(source, read, pixels, false);
+    }
+    std::wstring arguments = L"-i \"" + source + L"\" -o \"" + out + L"\" -s " + std::to_wstring(pass.scale);
+    // モデルの場所は実行ファイルのフォルダーから見た位置
+    const std::wstring models = cpu ? L"..\\engines\\" + std::wstring(a.engine) + L"\\" : L"";
+    if (a.esrgan()) arguments += L" -m " + models + L"models -n " + a.model;
+    else arguments += L" -m " + models + a.model + L" -n " + std::to_wstring(pass.noise);
+    if (tile) arguments += L" -t " + std::to_wstring(tile);
+    // GPU番号は必ず渡す。省くとReal-CUGANは、GPUがないとき何も言わずにCPUで動く。
+    if (!cpu || !a.esrgan()) arguments += L" -g " + gpu;
+    if (cpu && !a.esrgan()) arguments += L" -j 1:" + std::to_wstring(std::max(1u, std::thread::hardware_concurrency())) + L":1";
+    if (!cpu && tta) arguments += L" -x";
+    DeleteFileW(out.c_str());
+    RunEngine(a, cpu, arguments, cancel, percent);
+    if (!(ReadSize(out) == size)) throw ImageError{L"エンジンの出力サイズが不正です"};
+    if (separate) {
+        const std::wstring scaled = out + L".alpha.png";
+        SaveFinal(in, scaled, size, Format::Png, in);
+        auto pixels = ReadPixels(out, read);
+        const auto mask = ReadPixels(scaled, read);
+        for (size_t i = 3; i < pixels.size(); i += 4) pixels[i] = mask[i];
+        WritePixels(out, size, pixels, true);
+    }
+    if (IsBlack(out, 2) && !IsBlack(in, 16)) throw ImageError{L"エンジンが真っ黒な画像を返しました"};
+}
+
+bool GpuListed(const Algorithm& a, const Gpu& gpu, const std::atomic<bool>& cancel) {
+    const auto now = ListGpus(a, cancel);
+    return std::any_of(now.begin(), now.end(), [&](const Gpu& g) { return g.id == gpu.id && g.name == gpu.name; });
+}
+
+// 小さな見本を同じモデルで処理できるか
+bool GpuWorks(const Algorithm& a, const Pass& pass, const Gpu& gpu, const std::wstring& folder, const std::atomic<bool>& cancel) {
+    const Size size = {64, 64};
+    std::vector<BYTE> pixels((size_t)size.w * size.h * 4, 255);
+    for (size_t i = 0; i < pixels.size(); i += 4) pixels[i] = (BYTE)(i / 4 % size.w * 4), pixels[i + 1] = (BYTE)(i / 4 / size.w * 4);
+    const std::wstring in = folder + L"\\sample.png", out = folder + L"\\sample-out.png";
+    WritePixels(in, size, pixels, false);
+    try { RunPass(a, pass, gpu.id, Tiles.back(), false, in, out, {size.w * pass.scale, size.h * pass.scale}, cancel, [](const std::wstring&) {}); }
+    catch (const ImageError&) { return false; }
+    return true;
+}
+
+const Gpu* FindGpu(const std::vector<Gpu>& gpus, const std::wstring& id, const std::wstring& name) {
+    const Gpu* found = nullptr;
+    for (const Gpu& g : gpus) if (g.name == name && (!found || g.id == id)) found = &g;
+    return found;
+}
+
+// 狭い画面では末尾が切れるので、大事なことから書く。switchedは途中でCPUに切り替えた理由。
+void ReportDevice(const Batch& batch, const std::wstring& switched = L"") {
+    if (!batch.device) return;
+    if (!switched.empty()) batch.device(L"CPUに切り替えました（とても遅くなります）。" + switched, true);
+    else if (!batch.gpu.id.empty()) batch.device(batch.gpu.name, false);
+    else if (batch.reason.empty()) batch.device(L"CPU", false);
+    else batch.device(L"CPU（とても遅い）。" + batch.reason, true);
+}
+
 std::wstring Number(double v) {
     wchar_t s[32];
     swprintf(s, 32, L"%g", v);
@@ -147,30 +272,38 @@ std::wstring AppFolder() {
     return s.substr(0, s.find_last_of(L'\\'));
 }
 
-std::wstring EnginePath(const Algorithm& a) { return AppFolder() + L"\\engines\\" + a.engine + L"\\" + a.exe; }
+// CPU処理はcpu\の実行ファイルを使う。隣に「GPUは0個」と答えるvulkan-1.dllがあり、本物のVulkanを使わない。
+std::wstring EnginePath(const Algorithm& a, bool cpu) {
+    return AppFolder() + (cpu ? L"\\cpu\\" : L"\\engines\\" + std::wstring(a.engine) + L"\\") + (cpu && a.esrgan() ? L"realesrgan-cpu.exe" : a.exe);
+}
 
 std::vector<Gpu> ListGpus() {
+    const std::atomic<bool> never{false};
+    return ListGpus(Algorithms()[0], never);
+}
+
+std::vector<Gpu> ListGpus(const Algorithm& a, const std::atomic<bool>& cancel) {
     std::vector<Gpu> found;
+    const auto known = QueryVulkan();
+    if (known.empty()) return found;   // GPUがないと、waifu2xのエンジンは一覧も出さずに落ちる
     try {
         WorkFolder empty;   // 空のフォルダーを渡すと、GPUの一覧だけ出して終わる
         std::string log;
-        const std::atomic<bool> never{false};
-        try { RunEngine(Algorithms()[0], L"-i \"" + empty.path + L"\" -o \"" + empty.path + L"\"", never, [](const std::wstring&) {}, &log); }
+        try { RunEngine(a, false, L"-i \"" + empty.path + L"\" -o \"" + empty.path + L"\"", cancel, [](const std::wstring&) {}, &log); }
         catch (const ImageError&) {}   // 一覧が出ていれば終了コードは問わない
-        // 例: [0 NVIDIA GeForce GTX 1050 Ti]  queueC=...
-        for (size_t at = 0, end; at < log.size(); at = end + 1) {
-            end = log.find('\n', at);
-            const std::string line = log.substr(at, end - at);
-            const size_t space = line.find(' '), close = line.find("]  queueC=");
-            if (line[0] != '[' || close == std::string::npos || space > close) continue;
-            const Gpu gpu = {FromUtf8(line.substr(1, space - 1)), FromUtf8(line.substr(space + 1, close - space - 1))};
-            if (std::none_of(found.begin(), found.end(), [&](const Gpu& g) { return g.id == gpu.id; })) found.push_back(gpu);
-        }
+        found = ParseGpus(log);
+        // 番号はエンジンのもの、種類はVulkanに聞いたものを、名前で突き合わせる
+        for (Gpu& g : found) for (const Gpu& k : known) if (g.name == k.name) g.kind = k.kind;
     } catch (const ImageError&) {}
     return found;
 }
 
-std::wstring Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cancel, size_t& tileStep,
+const Gpu* PickGpu(const std::vector<Gpu>& gpus) {
+    const auto best = std::min_element(gpus.begin(), gpus.end(), [](const Gpu& a, const Gpu& b) { return a.kind < b.kind; });
+    return best == gpus.end() || best->kind == GpuKind::Software ? nullptr : &*best;
+}
+
+Result Upscale(const Job& job, const Settings& s, const std::atomic<bool>& cancel, Batch& batch,
     const std::function<void(const std::wstring&)>& status) {
     const Algorithm& a = Algorithms().at(s.algorithm);
     const Size in = ReadSize(job.input);
@@ -181,14 +314,28 @@ std::wstring Upscale(const Job& job, const Settings& s, const std::atomic<bool>&
     Size check = in;
     for (const Pass& p : passes) {
         check = {check.w * p.scale, check.h * p.scale};
-        if ((unsigned long long)check.w * check.h * 4 > 0x7fffffffULL) throw ImageError{L"出力が大きすぎます。倍率か長辺を下げてください"};
+        if ((unsigned long long)check.w * check.h * 4 > 0x7fffffffULL) throw ImageError{L"出力が大きすぎます。倍率か長辺・短辺を下げてください"};
     }
 
     if (s.format == Format::Webp && std::max(out.w, out.h) > WebpMaxEdge) throw ImageError{L"WebPは1辺16383pxまでです。PNGを選んでください"};
-    if (s.gpu == L"-1" && !a.cpu()) throw ImageError{L"CPUで使えるのはReal-CUGANだけです"};
+    if ((s.format == Format::Avif || s.format == Format::Smaller) && (std::max(out.w, out.h) > AvifMaxEdge || (unsigned long long)out.w * out.h > AvifMaxPixels)) throw ImageError{L"AVIFは1辺32768px、約2億6800万画素までです。PNGを選んでください"};
 
     WorkFolder work;
     status(L"準備中");
+    if (!batch.chosen) {
+        if (s.gpu != L"-1") {
+            const auto gpus = ListGpus(a, cancel);
+            const Gpu* gpu = s.gpu.empty() ? PickGpu(gpus) : FindGpu(gpus, s.gpu, s.gpuName);
+            if (gpu) batch.gpu = *gpu;
+            else batch.reason = s.gpu.empty() ? L"使えるGPUが見つかりません" : L"指定したGPUが見つかりません";
+        }
+        batch.chosen = true;
+        ReportDevice(batch);
+    } else if (batch.detour) ReportDevice(batch);   // GPUに戻る
+    batch.detour = false;
+    Result result;
+    result.cpu = batch.gpu.id.empty();
+    if (result.cpu) result.note = batch.reason;
     std::wstring current = work.path + L"\\0.png";
     Normalize(job.input, current);
     const bool alpha = HasAlpha(current);
@@ -197,41 +344,51 @@ std::wstring Upscale(const Job& job, const Settings& s, const std::atomic<bool>&
         const std::wstring next = work.path + L"\\" + std::to_wstring(i + 1) + L".png";
         // 同梱のReal-ESRGANは透明ありの2倍でGPU処理に失敗するため、TTAで避ける（snowshell由来）。
         const bool tta = s.tta || (a.esrgan() && alpha && passes[i].scale == 2);
-        const std::wstring arguments = L"-i \"" + current + L"\" -o \"" + next + L"\" -s " + std::to_wstring(passes[i].scale) +
-            (a.esrgan() ? L" -m models -n " + std::wstring(a.model) : L" -m " + std::wstring(a.model) + L" -n " + std::to_wstring(passes[i].noise));
         const std::wstring stage = passes.size() > 1 ? L"拡大中 " + std::to_wstring(i + 1) + L"/" + std::to_wstring(passes.size()) + L" " : L"拡大中 ";
         size = {size.w * passes[i].scale, size.h * passes[i].scale};
 
-        // GPUのメモリ不足や黒画像なら分割を細かくし、それでも駄目ならCPUに切り替える（CPUではTTAを使えない）。
-        struct Attempt { std::wstring options, label; };
-        const std::wstring gpu = std::wstring(tta ? L" -x" : L"") + (s.gpu.empty() ? L"" : L" -g " + s.gpu);
-        std::vector<Attempt> attempts;
-        if (s.gpu != L"-1") attempts = {{gpu, L""}, {gpu + L" -t 128", L"分割128で再試行 "}, {gpu + L" -t 64", L"分割64で再試行 "}};
-        const size_t gpuAttempts = attempts.size();
-        if (a.cpu()) attempts.push_back({L" -t 128 -g -1", gpuAttempts ? L"CPUで再試行 " : L"CPU "});
-        std::wstring firstError;
-        size_t n = gpuAttempts ? std::min(tileStep, gpuAttempts - 1) : 0;
-        for (; n < attempts.size(); ++n) {
+        // GPUのメモリ不足や黒画像なら分割を細かくし、それでも駄目ならCPUに切り替える。
+        std::wstring gpuError;
+        for (size_t tile = batch.tileStep;; ++tile) {
             if (cancel) throw Cancelled{};
-            const std::wstring label = (n == tileStep && n < gpuAttempts ? L"" : attempts[n].label) + stage;
+            const std::wstring label = (result.cpu ? L"CPU " : tile > batch.tileStep ? L"分割" + std::to_wstring(Tiles[tile]) + L"で再試行 " : L"") + stage;
             status(label);
             try {
-                DeleteFileW(next.c_str());
-                RunEngine(a, arguments + attempts[n].options, cancel, [&](const std::wstring& p) { status(label + p); });
-                if (!(ReadSize(next) == size)) throw ImageError{L"エンジンの出力サイズが不正です"};
-                if (IsBlack(next, 2) && !IsBlack(current, 16)) throw ImageError{L"エンジンが真っ黒な画像を返しました"};
+                RunPass(a, passes[i], result.cpu ? L"-1" : batch.gpu.id, result.cpu ? 128 : Tiles[tile], tta, current, next, size, cancel,
+                    [&](const std::wstring& p) { status(label + p); });
+                if (!result.cpu) batch.tileStep = tile;
                 break;
             } catch (const ImageError& e) {
-                if (firstError.empty()) firstError = e.message;
+                if (result.cpu) throw ImageError{gpuError.empty() ? e.message : L"GPU（" + gpuError + L"）、CPU（" + e.message + L"）とも失敗"};
+                if (gpuError.empty()) gpuError = e.message;
             }
+            // GPUが消えていれば再試行しない。全部失敗したら小さな見本を処理させ、GPUの故障か画像固有の失敗かを見分ける。
+            const bool last = tile + 1 == Tiles.size();
+            status(L"GPUを確認中");
+            const bool listed = GpuListed(a, batch.gpu, cancel);
+            if (listed && !last) continue;
+            const bool works = listed && GpuWorks(a, passes[i], batch.gpu, work.path, cancel);
+            batch.misses = works ? 0 : batch.misses + 1;
+            result.cpu = true;
+            // 画面表示などでVRAMが一時的に足りないこともあるので、一覧にあるうちは2枚続くまで見限らない。
+            batch.detour = works || (listed && batch.misses < 2);
+            if (works) result.note = L"この画像はGPUで処理できないため、CPUで処理：" + gpuError;
+            else if (batch.detour) result.note = L"GPUが一時的に使えないため、この画像だけCPUで処理：" + gpuError;
+            else {
+                result.note = batch.reason = batch.gpu.name + L" が使えなくなり、残りもCPUで処理：" + gpuError;
+                batch.gpu = {};
+            }
+            ReportDevice(batch, result.note);
         }
-        if (n == attempts.size()) throw ImageError{firstError};
-        if (n < gpuAttempts) tileStep = n;
         DeleteFileW(current.c_str());
         current = next;
     }
 
     if (cancel) throw Cancelled{};
+    result.device = result.cpu ? L"CPU" : batch.gpu.name;
+    if (!result.cpu) batch.misses = 0;
+    if (!result.cpu && batch.tileStep) result.note = L"GPUのメモリ不足などのため分割を" + std::to_wstring(Tiles[batch.tileStep]) + L"に縮小";
+    if (result.cpu && s.tta) result.note += (result.note.empty() ? L"" : L"。") + std::wstring(L"CPUではTTAなし");
     status(L"保存中");
     const size_t slash = job.input.find_last_of(L'\\');
     const std::wstring folder = job.outputFolder.empty() ? job.input.substr(0, slash) : job.outputFolder;
@@ -240,10 +397,11 @@ std::wstring Upscale(const Job& job, const Settings& s, const std::atomic<bool>&
     MakeFolders(folder);
     const Format format = s.format == Format::Jpeg && alpha ? Format::Png : s.format;   // JPEGは透明を持てない
     TemporaryFile temporary{folder + L"\\~snowshell-" + work.path.substr(work.path.find_last_of(L'\\') + 16) + L".tmp"};
-    SaveFinal(current, temporary.path, out, format, job.input);
+    const Saved saved = SaveFinal(current, temporary.path, out, format, job.input, &cancel);
     if (cancel) throw Cancelled{};
-    const std::wstring label = s.target.longEdge ? Number(s.target.value) + L"px" : L"x" + Number(s.target.value);
-    const std::wstring saved = Publish(temporary.path, folder + L"\\" + name + L"_" + a.tag + L"_" + label, format == Format::Jpeg ? L".jpg" : format == Format::Webp ? L".webp" : L".png");
+    result.saved = saved.note;
+    const std::wstring label = s.target.by == ByScale ? L"x" + Number(s.target.value) : (s.target.by == ByShortEdge ? L"short" : L"") + Number(s.target.value) + L"px";
+    result.path = Publish(temporary.path, folder + L"\\" + name + L"_" + a.tag + L"_" + label, saved.format == Format::Jpeg ? L".jpg" : saved.format == Format::Webp ? L".webp" : saved.format == Format::Avif ? L".avif" : L".png");
     temporary.path.clear();
-    return saved;
+    return result;
 }

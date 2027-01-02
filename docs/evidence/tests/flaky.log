@@ -1,0 +1,17 @@
+     device=CPU note=GPUが一時的に使えないため、この画像だけCPUで処理：GPU処理に失敗：vkQueueSubmit failed -4
+     status 準備中|拡大中 |GPUを確認中|分割128で再試行 拡大中 |GPUを確認中|分割64で再試行 拡大中 |GPUを確認中|CPU 拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|!CPUに切り替えました（とても遅くなります）。GPUが一時的に使えないため、この画像だけCPUで処理：GPU処理に失敗：vkQueueSubmit failed -4|
+ok   sample fails too: only this image goes to cpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
+ok   next image is back on the gpu, and so is the display
+     device=CPU note=GPUが一時的に使えないため、この画像だけCPUで処理：GPU処理に失敗：vkQueueSubmit failed -4
+     status 準備中|拡大中 |GPUを確認中|分割128で再試行 拡大中 |GPUを確認中|分割64で再試行 拡大中 |GPUを確認中|CPU 拡大中 |保存中|
+     shown !CPUに切り替えました（とても遅くなります）。GPUが一時的に使えないため、この画像だけCPUで処理：GPU処理に失敗：vkQueueSubmit failed -4|
+ok   sample fails too: only this image goes to cpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
+ok   next image is back on the gpu, and so is the display
+0 failure(s)

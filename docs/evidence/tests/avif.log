@@ -1,0 +1,61 @@
+ok   avif output
+     farthest 2
+ok   avif output is close to png output, transparency identical
+ok   avif input to avif output
+ok   avif thumbnail
+     AVIF 2KB（WebPは2KB）
+ok   smaller: extension and description agree
+     WebP 1KB（AVIFは1KB）
+ok   smaller: lossless webp wins on flat colours, and says so
+ok   avif output
+     farthest 2
+ok   avif output is close to png output, transparency identical
+ok   avif input to avif output
+ok   avif thumbnail
+     AVIF 2KB（WebPは2KB）
+ok   smaller: extension and description agree
+     WebP 1KB（AVIFは1KB）
+ok   smaller: lossless webp wins on flat colours, and says so
+ok   avif subsampling, depth, range and alpha
+     KWKW
+ok   monochrome avif
+ok   avif rotation and mirror, exif orientation ignored
+ok   avif rotation and mirror, exif orientation ignored
+ok   avif rotation and mirror, exif orientation ignored
+ok   avif rotation and mirror, exif orientation ignored
+ok   avif rotation and mirror, exif orientation ignored
+ok   avif rotation and mirror, exif orientation ignored
+ok   avif rotation and mirror, exif orientation ignored
+ok   avif rotation and mirror, exif orientation ignored
+ok   avif rotation and mirror, exif orientation ignored
+ok   avif rotation and mirror, exif orientation ignored
+ok   avif rotation and mirror, exif orientation ignored
+ok   avif rotation and mirror, exif orientation ignored
+ok   avif clean aperture, then rotation
+ok   display p3 without icc gets a profile
+ok   xyz primaries give no broken profile
+ok   xyz primaries give no broken profile
+     HDR（PQ・HLG）のAVIFには対応していません
+ok   pq avif refused
+     HDR（PQ・HLG）のAVIFには対応していません
+ok   hlg avif refused
+     アニメーションAVIFには対応していません
+ok   animated avif refused
+     AVIFを読めません（20）
+ok   truncated avif refused
+     AVIF 6.9MB（WebPは7.6MB）
+ok   smaller: avif wins on noise, and says so
+     AVIF 1KB（WebPは作れません：1辺16383pxまで）
+ok   smaller: keeps the avif when webp is impossible
+     720 ms
+ok   cancel while encoding returns early and writes nothing
+     718 ms
+ok   cancel while encoding returns early and writes nothing
+     730 ms
+ok   cancel while encoding returns early and writes nothing
+ok   next avif works after a discarded one
+ok   cancel while saving
+ok   cancelled save leaves nothing behind
+     error: AVIFは1辺32768px、約2億6800万画素までです。PNGを選んでください
+ok   avif size limit reported before work
+0 failure(s)

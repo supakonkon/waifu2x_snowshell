@@ -1,0 +1,18 @@
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
+ok   first image on the gpu
+     device=CPU note=NVIDIA GeForce GTX 1050 Ti が使えなくなり、残りもCPUで処理：エンジンが異常終了（-1）：invalid gpu device
+     status 準備中|拡大中 |GPUを確認中|CPU 拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|!CPUに切り替えました（とても遅くなります）。NVIDIA GeForce GTX 1050 Ti が使えなくなり、残りもCPUで処理：エンジンが異常終了（-1）：invalid gpu device|
+ok   vanished gpu switches to cpu without pointless retries
+ok   device change is announced, the important part first
+     device=CPU note=NVIDIA GeForce GTX 1050 Ti が使えなくなり、残りもCPUで処理：エンジンが異常終了（-1）：invalid gpu device
+     status 準備中|CPU 拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|!CPUに切り替えました（とても遅くなります）。NVIDIA GeForce GTX 1050 Ti が使えなくなり、残りもCPUで処理：エンジンが異常終了（-1）：invalid gpu device|
+ok   rest of the batch goes straight to cpu
+     device=NVIDIA GeForce GTX 1050 Ti note=
+     status 準備中|拡大中 |保存中|
+     shown NVIDIA GeForce GTX 1050 Ti|
+ok   a new batch tries the gpu again
+0 failure(s)

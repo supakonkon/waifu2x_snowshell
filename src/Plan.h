@@ -15,6 +15,8 @@ struct Algorithm {
     const wchar_t* model;      // モデル名。Real-ESRGANだけは -n、他は -m で渡す
     std::vector<Noise> noises;
     int defaultNoise;          // noises の添字
+    const wchar_t* pros;       // 一覧で見せる強みと弱み。根拠は docs/evidence/algorithms/
+    const wchar_t* cons;
 
     // 指定ノイズ除去でモデルが存在する倍率（昇順）
     std::vector<int> scales(int noise) const {
@@ -28,8 +30,6 @@ struct Algorithm {
     }
     // 2段目以降で使う、追加のノイズ除去をしない設定
     bool esrgan() const { return std::wstring(engine) == L"realesrgan"; }
-    // 同梱エンジンのうちCPUで動くのはReal-CUGANだけ（waifu2xは異常終了、Real-ESRGANは非対応）
-    bool cpu() const { return std::wstring(engine) == L"realcugan"; }
     int neutral(int noise) const {
         return noises.size() == 1 ? noises[0].level : (noise == 0 && std::wstring(engine) == L"realcugan") ? 0 : -1;
     }
@@ -38,28 +38,42 @@ struct Algorithm {
 inline const std::vector<Algorithm>& Algorithms() {
     static const std::vector<Noise> w2x = {{-1, L"なし"}, {0, L"弱"}, {1, L"中"}, {2, L"強"}, {3, L"最強"}};
     static const std::vector<Algorithm> list = {
-        {L"waifu2x　イラスト（cunet）", L"waifu2x", L"waifu2x", L"waifu2x-ncnn-vulkan.exe", L"models-cunet", w2x, 1},
-        {L"waifu2x　イラスト・高速（upconv_7）", L"waifu2x-fast", L"waifu2x", L"waifu2x-ncnn-vulkan.exe", L"models-upconv_7_anime_style_art_rgb", w2x, 1},
-        {L"waifu2x　写真（upconv_7）", L"waifu2x-photo", L"waifu2x", L"waifu2x-ncnn-vulkan.exe", L"models-upconv_7_photo", w2x, 1},
+        {L"waifu2x　イラスト（cunet）", L"waifu2x", L"waifu2x", L"waifu2x-ncnn-vulkan.exe", L"models-cunet", w2x, 1,
+            L"元の描写に忠実", L"階段とノイズも残す"},
+        {L"waifu2x　イラスト・高速（upconv_7）", L"waifu2x-fast", L"waifu2x", L"waifu2x-ncnn-vulkan.exe", L"models-upconv_7_anime_style_art_rgb", w2x, 1,
+            L"薄い線も残す。cunetより少し速い", L"階段とノイズも残す。強いノイズは細かい模様に変わる"},
+        {L"waifu2x　写真（upconv_7）", L"waifu2x-photo", L"waifu2x", L"waifu2x-ncnn-vulkan.exe", L"models-upconv_7_photo", w2x, 1,
+            L"写真向け。薄い線や細かい模様も残す。速い", L"階段とノイズも残す"},
         {L"Real-CUGAN　標準（se）", L"cugan", L"realcugan", L"realcugan-ncnn-vulkan.exe", L"models-se",
-            {{-1, L"控えめ（原画重視）"}, {0, L"なし"}, {1, L"弱"}, {2, L"中"}, {3, L"強"}}, 0},
+            {{-1, L"控えめ（原画重視）"}, {0, L"なし"}, {1, L"弱"}, {2, L"中"}, {3, L"強"}}, 0,
+            L"（ノイズ除去「控えめ」のとき）階段を直し、描写もある程度残る", L"（ノイズ除去「控えめ」のとき）強いノイズは染みになる"},
         {L"Real-CUGAN　Pro", L"cugan-pro", L"realcugan", L"realcugan-ncnn-vulkan.exe", L"models-pro",
-            {{-1, L"控えめ（原画重視）"}, {0, L"なし"}, {3, L"強"}}, 0},
-        {L"Real-CUGAN　nose", L"cugan-nose", L"realcugan", L"realcugan-ncnn-vulkan.exe", L"models-nose", {{0, L"なし"}}, 0},
-        {L"Real-ESRGAN　イラスト（x4plus-anime）", L"esrgan-anime", L"realesrgan", L"realesrgan-ncnn-vulkan.exe", L"realesrgan-x4plus-anime", {{0, L"調整なし"}}, 0},
-        {L"Real-ESRGAN　イラスト・高速（animevideov3）", L"esrgan-fast", L"realesrgan", L"realesrgan-ncnn-vulkan.exe", L"realesr-animevideov3", {{0, L"調整なし"}}, 0},
-        {L"Real-ESRGAN　写真（x4plus）", L"esrgan-photo", L"realesrgan", L"realesrgan-ncnn-vulkan.exe", L"realesrgan-x4plus", {{0, L"調整なし"}}, 0},
+            {{-1, L"控えめ（原画重視）"}, {0, L"なし"}, {3, L"強"}}, 0,
+            L"（ノイズ除去「控えめ」のとき）階段を直す。仕上がりは標準（se）に近い", L"（ノイズ除去「控えめ」のとき）強いノイズは染みになり、ごく薄い線は消える"},
+        {L"Real-CUGAN　nose", L"cugan-nose", L"realcugan", L"realcugan-ncnn-vulkan.exe", L"models-nose", {{0, L"なし"}}, 0,
+            L"階段もノイズも消す", L"ごく薄い線や細かい模様も消え、色味が少し変わる"},
+        {L"Real-ESRGAN　イラスト（x4plus-anime）", L"esrgan-anime", L"realesrgan", L"realesrgan-ncnn-vulkan.exe", L"realesrgan-x4plus-anime", {{0, L"調整なし"}}, 0,
+            L"階段もノイズも消す", L"薄い線まで消える。遅い"},
+        {L"Real-ESRGAN　イラスト・高速（animevideov3）", L"esrgan-fast", L"realesrgan", L"realesrgan-ncnn-vulkan.exe", L"realesr-animevideov3", {{0, L"調整なし"}}, 0,
+            L"階段を直す。Real-ESRGANの中では速い", L"強いノイズは粒になって残り、ごく薄い線は消える"},
+        {L"Real-ESRGAN　写真（x4plus）", L"esrgan-photo", L"realesrgan", L"realesrgan-ncnn-vulkan.exe", L"realesrgan-x4plus", {{0, L"調整なし"}}, 0,
+            L"写真向け。ノイズを消し、質感をはっきりさせる", L"とても遅い。階段が少し残り、ごく薄い線は消える"},
+        // 設定は添字で保存しているので、追加は末尾に。モデルはtools/animesharpv4.pyで変換したもの
+        {L"AnimeSharpV4　イラスト（薄い継ぎ目あり）", L"animesharpv4", L"realcugan", L"realcugan-ncnn-vulkan.exe", L"models-nose-animesharpv4", {{0, L"なし"}}, 0,
+            L"階段を直し、薄い線も残す", L"平らな面に粒が出る。とても遅い。薄い継ぎ目が出ることがある。階段状のくっきりした線は白く抜けることがある"},
     };
     return list;
 }
 
 struct Size { unsigned w = 0, h = 0; bool operator==(const Size& o) const { return w == o.w && h == o.h; } };
 struct Pass { int scale, noise; };
-struct Target { bool longEdge = false; double value = 2.0; };
+enum { ByScale, ByLongEdge, ByShortEdge };   // 設定ファイルにこの番号で保存している
+struct Target { int by = ByScale; double value = 2.0; };
 
 inline Size TargetSize(Size in, Target t) {
-    const double f = t.longEdge ? t.value / std::max(in.w, in.h) : t.value;
-    auto edge = [f](unsigned v) { return (unsigned)std::max(1.0, std::floor(v * f + 0.5)); };
+    const double f = t.by == ByScale ? t.value : t.value / (t.by == ByLongEdge ? std::max(in.w, in.h) : std::min(in.w, in.h));
+    // 極端に細長いと32bitを超えるので上限で止める。この大きさはUpscale()が断る
+    auto edge = [f](unsigned v) { return (unsigned)std::min(4294967295.0, std::max(1.0, std::floor(v * f + 0.5))); };
     return {edge(in.w), edge(in.h)};
 }
 

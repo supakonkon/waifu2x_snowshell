@@ -1,3 +1,13 @@
 [submodule "third_party/libwebp"]
 	path = third_party/libwebp
 	url = https://github.com/webmproject/libwebp
+[submodule "third_party/ncnn"]
+	path = third_party/ncnn
+	url = https://github.com/Tencent/ncnn
+[submodule "third_party/libavif"]
+	path = third_party/libavif
+	url = https://github.com/AOMediaCodec/libavif
+[submodule "third_party/aom"]
+	path = third_party/aom
+	url = https://aomedia.googlesource.com/aom
+	shallow = true

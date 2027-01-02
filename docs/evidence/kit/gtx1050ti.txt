@@ -1,0 +1,20 @@
+実機のWindowsとGTX 1050 Tiでの gpu-check.exe の結果（利用者からの報告を書き写したもの。対象は 2d121f8 相当のZIP）
+
+GPU 0： NVIDIA GeForce GTX 1050 Ti（単体GPU）
+
+自動（2000×1500 を2倍）                      秒     元画像との平均差
+  waifu2x イラスト（cunet）                   6.0    1.9
+  waifu2x イラスト・高速（upconv_7）          5.0    2.3
+  waifu2x 写真（upconv_7）                    4.5    2.1
+  Real-CUGAN 標準（se）                       7.3    4.0
+  Real-CUGAN Pro                              7.5    3.5
+  Real-CUGAN nose                             6.2    4.0
+  Real-ESRGAN イラスト（x4plus-anime）       31.4    4.0
+  Real-ESRGAN イラスト・高速（animevideov3）  6.3    4.1
+  Real-ESRGAN 写真（x4plus）                 88.0    3.9
+  AnimeSharpV4                              190.7    3.2   メモリ不足などで分割を128に縮小して成功。時間は最初の失敗を含む
+
+CPU指定（200×150 を2倍、上と同じ順）
+  0.8  0.6  0.6  1.2  1.1  0.8  4.1  0.4  13.5  14.2 秒
+
+GPU 10種とCPU 10種がすべて成功。CPUへの切り替え 0、失敗・異常 0

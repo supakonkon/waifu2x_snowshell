@@ -1,0 +1,46 @@
+#!/bin/sh
+# 使い方: ./package.sh <公式配布ZIPのフォルダー> <tools/animesharpv4.pyの出力フォルダー>。build.shの後に実行する。dist/に配布用のZIPを作る。
+set -eu
+zips=$(cd "$1" && pwd)
+sharp=$(cd "$2" && pwd)/models-nose-animesharpv4
+cd "$(dirname "$0")"
+work=$(mktemp -d "${TMPDIR:-/tmp}/snowshell.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+(cd "$zips" && sha256sum -c) <<S
+7425be94b94e4c8f37a1e433ac0e0100c43790e2c37418f4b65d8235adfbdc87  waifu2x-ncnn-vulkan-20250915-windows.zip
+3f60ba0b26763c602cb75178c2051bf0c46f3cc9d13975a052a902773988a34b  waifu2x-ncnn-vulkan-20220728-windows.zip
+c6e08d46c11704b1e3a1ada9ddd591cb5005f52f132136c8633ba25def400e01  realcugan-ncnn-vulkan-20220728-windows.zip
+abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d  realesrgan-ncnn-vulkan-20220424-windows.zip
+S
+(cd "$sharp" && sha256sum -c) <<S
+cce47a86dc4c14ef4bbb755d0d9b943e5e4c84657e3468b55dfd5f91884e8ca2  up2x-no-denoise.param
+ee61e7fcce8d4fa9875939a3fe4a7541b88f23bb4c371617569a6f981bda8070  up2x-no-denoise.bin
+S
+for z in waifu2x-ncnn-vulkan-20250915 waifu2x-ncnn-vulkan-20220728 realcugan-ncnn-vulkan-20220728 realesrgan-ncnn-vulkan-20220424; do
+    mkdir "$work/$z"
+    unzip -q "$zips/$z-windows.zip" -d "$work/$z"
+done
+out=$work/snowshell-lite
+mkdir -p "$out/engines/realesrgan" "$out/licenses" dist
+cp -r build/cpu build/snowshell-lite.exe build/gpu-check.exe README.md LICENSE "$out/"
+cp docs/howto.txt "$out/HOWTO.txt"
+cp -r "$work"/waifu2x-ncnn-vulkan-20250915/* "$out/engines/waifu2x"
+cp -r "$work"/realcugan-ncnn-vulkan-20220728/* "$out/engines/realcugan"
+mkdir "$out/engines/realcugan/models-nose-animesharpv4"
+cp "$sharp/up2x-no-denoise.param" "$sharp/up2x-no-denoise.bin" "$out/engines/realcugan/models-nose-animesharpv4/"
+cp -r "$work"/realesrgan-ncnn-vulkan-20220424/realesrgan-ncnn-vulkan.exe "$work"/realesrgan-ncnn-vulkan-20220424/vcomp140.dll "$work"/realesrgan-ncnn-vulkan-20220424/models "$out/engines/realesrgan/"
+cp "$work"/waifu2x-ncnn-vulkan-20220728/*/waifu2x-ncnn-vulkan.exe "$work"/waifu2x-ncnn-vulkan-20220728/*/vcomp140.dll \
+    "$work"/realcugan-ncnn-vulkan-20220728/*/realcugan-ncnn-vulkan.exe "$out/cpu/"
+cp docs/licenses/* "$out/licenses/"   # どれが何のためのものかはREADME.md
+cp third_party/ncnn/LICENSE.txt "$out/licenses/ncnn.txt"
+cp docs/animesharpv4-license.txt "$out/licenses/animesharpv4.txt"
+cp third_party/libwebp/COPYING "$out/licenses/libwebp.txt"
+cp third_party/libavif/LICENSE "$out/licenses/libavif.txt"   # 同梱のlibyuvとdav1d由来の部分を含む
+a=third_party/aom
+for f in LICENSE PATENTS third_party/libyuv/LICENSE third_party/fastfeat/LICENSE third_party/vector/LICENSE third_party/x86inc/LICENSE; do printf '==== %s ====\n\n' "$f"; cat "$a/$f"; echo; done > "$out/licenses/libaom.txt"
+m=$(dirname "$(command -v x86_64-w64-mingw32-clang)")/..
+cp "$m/LICENSE.TXT" "$out/licenses/llvm-openmp.txt"
+cp "$m/x86_64-w64-mingw32/share/mingw32/COPYING.MinGW-w64-runtime.txt" "$out/licenses/mingw-w64.txt"
+rm -f dist/snowshell-lite.zip
+(cd "$work" && zip -qr -X "$OLDPWD/dist/snowshell-lite.zip" snowshell-lite)
+(cd dist && sha256sum snowshell-lite.zip | tee snowshell-lite.zip.sha256)
