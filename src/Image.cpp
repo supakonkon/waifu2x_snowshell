@@ -746,3 +746,106 @@ void CutOut(const std::wstring& path, const std::wstring& maskPath, const std::w
     }
     WritePixels(png, size, pixels, finish != Finish::Fill);
 }
+
+namespace {
+// ICCプロファイルの説明（desc）。v2はASCII、v4はUTF-16
+std::wstring ProfileName(const std::vector<BYTE>& icc) {
+    auto u32 = [&](size_t o) { return o + 4 > icc.size() ? (size_t)0 : (size_t)icc[o] << 24 | (size_t)icc[o + 1] << 16 | (size_t)icc[o + 2] << 8 | icc[o + 3]; };
+    std::wstring name;
+    for (size_t i = 0, count = std::min<size_t>(u32(128), 200); i < count; ++i) {
+        const size_t entry = 132 + i * 12, at = u32(entry + 4);
+        if (entry + 12 > icc.size()) break;
+        if (memcmp(&icc[entry], "desc", 4)) continue;
+        if (at + 12 > icc.size()) break;
+        if (!memcmp(&icc[at], "desc", 4)) {
+            for (size_t k = 0, n = u32(at + 8); k < n && at + 12 + k < icc.size() && icc[at + 12 + k]; ++k) name += (wchar_t)icc[at + 12 + k];
+        } else if (!memcmp(&icc[at], "mluc", 4) && u32(at + 8)) {
+            const size_t length = u32(at + 20), from = at + u32(at + 24);
+            for (size_t k = 0; k + 1 < length && from + k + 1 < icc.size(); k += 2) name += (wchar_t)(icc[from + k] << 8 | icc[from + k + 1]);
+        }
+        break;
+    }
+    if (name.size() > 60) name.resize(60);
+    for (wchar_t& c : name) if (c < 32) c = L' ';
+    return name.empty() ? L"名前なし" : name;
+}
+
+std::wstring Container(IWICImagingFactory* f, const std::wstring& path) {
+    ComPtr<IWICBitmapDecoder> decoder;
+    GUID format;
+    Check(f->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder), L"画像を読めません");
+    Check(decoder->GetContainerFormat(&format), L"画像形式を判定できません");
+    return IsEqualGUID(format, GUID_ContainerFormatPng) ? L"PNG（可逆）" : IsEqualGUID(format, GUID_ContainerFormatJpeg) ? L"JPEG（非可逆）" : IsEqualGUID(format, GUID_ContainerFormatBmp) ? L"BMP" :
+        IsEqualGUID(format, GUID_ContainerFormatTiff) ? L"TIFF" : IsEqualGUID(format, GUID_ContainerFormatGif) ? L"GIF（256色まで）" : L"その他";
+}
+
+// 埋め込まれたICCプロファイル。出力に引き継がない、グレーなどのものも含む
+std::vector<BYTE> Embedded(IWICImagingFactory* f, const std::wstring& path) {
+    ComPtr<IWICColorContext> context;
+    UINT count = 0;
+    WICColorContextType type;
+    if (FAILED(f->CreateColorContext(&context)) || FAILED(Open(f, path)->GetColorContexts(1, context.GetAddressOf(), &count)) || !count ||
+        FAILED(context->GetType(&type)) || type != WICColorContextProfile || FAILED(context->GetProfileBytes(0, nullptr, &count)) || !count) return {};
+    std::vector<BYTE> icc(count);
+    if (FAILED(context->GetProfileBytes(count, icc.data(), &count))) icc.clear();
+    return icc;
+}
+}
+
+Inspection Inspect(const std::wstring& path, const std::atomic<bool>& cancel) {
+    Inspection r;
+    auto f = Factory();
+    std::vector<BYTE> icc;
+    WIN32_FILE_ATTRIBUTE_DATA file = {};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &file)) Check(HRESULT_FROM_WIN32(GetLastError()), L"画像を読めません");
+    r.bytes = (size_t)((unsigned long long)file.nFileSizeHigh << 32 | file.nFileSizeLow);
+    if (IsWebp(path)) {
+        const WebpFile webp(path);
+        r.format = webp.info.format == 2 ? L"WebP（可逆）" : webp.info.format == 1 ? L"WebP（非可逆）" : L"WebP";
+        icc = webp.icc;
+    } else if (IsAvif(path)) {
+        const AvifFile avif(path);
+        const avifRWData& raw = avif.decoder->image->icc;
+        r.format = L"AVIF";   // 可逆かどうかは、ファイルに書かれていない
+        if (raw.size) icc.assign(raw.data, raw.data + raw.size);
+        else if (!avif.icc().empty()) r.profile = L"AVIFの色空間の番号による指定";
+    } else {
+        r.format = Container(f.Get(), path);
+        icc = Embedded(f.Get(), path);
+    }
+    if (!icc.empty()) r.profile = ProfileName(icc);
+
+    const Loaded image = Load(f.Get(), path);
+    r.orientation = image.orientation;
+    r.alpha = image.alpha;
+    const auto source = Upright(f.Get(), image);
+    Check(source->GetSize(&r.size.w, &r.size.h), L"画像を読めません");
+    const size_t step = r.alpha ? 4 : 3, stride = (r.size.w * step + 3) & ~(size_t)3;
+    const unsigned rows = 64;
+    std::vector<BYTE> pixels(stride * rows);
+    unsigned left = r.size.w, top = r.size.h, right = 0, bottom = 0;   // rightとbottomは、範囲の次の画素
+    unsigned long long clear = 0, partial = 0;
+    for (unsigned y = 0; y < r.size.h && !cancel; y += rows) {   // 透過がなくても、最後まで読めることを確かめる
+        const unsigned n = std::min(rows, r.size.h - y);
+        const WICRect part = {0, (INT)y, (INT)r.size.w, (INT)n};
+        Check(source->CopyPixels(&part, (UINT)stride, (UINT)(stride * n), pixels.data()), L"画像を読めません");
+        if (!r.alpha) continue;
+        for (unsigned j = 0; j < n; ++j) for (unsigned x = 0; x < r.size.w; ++x) {
+            const BYTE a = pixels[j * stride + x * 4 + 3];
+            if (!a) { ++clear; continue; }
+            partial += a < 255;
+            left = std::min(left, x); right = std::max(right, x + 1);
+            top = std::min(top, y + j); bottom = std::max(bottom, y + j + 1);
+        }
+    }
+    if (!r.alpha) { left = top = 0; right = r.size.w; bottom = r.size.h; }
+    const double all = (double)r.size.w * r.size.h;
+    r.clear = clear / all;
+    r.partial = partial / all;
+    if (right) {
+        r.drawn = {right - left, bottom - top};
+        const bool touches[] = {top == 0, bottom == r.size.h, left == 0, right == r.size.w};
+        std::copy(touches, touches + 4, r.touches);
+    }
+    return r;
+}

@@ -31,4 +31,15 @@ std::vector<BYTE> Thumbnail(const std::wstring& path, unsigned edge, Size& size)
 enum class Finish { Keep, Hard, Fill };   // そのまま、半透明をなくす、色で塗りつぶす
 // 前景ほど白いマスクで切り抜く。縁の半透明の画素からは、背景の色を抜く。元からの透明は残す。
 void CutOut(const std::wstring& image, const std::wstring& mask, const std::wstring& png, Finish finish = Finish::Keep, COLORREF color = 0);
+// 解析で出す実測値
+struct Inspection {
+    std::wstring format, profile;   // profileはICCプロファイルの名前。なければ空
+    size_t bytes = 0;
+    Size size, drawn;               // どちらも向きを反映した後。drawnは完全に透明ではない画素を囲む範囲
+    int orientation = 1;            // EXIFの向きの番号
+    bool alpha = false, touches[4] = {};   // touchesは、drawnが画像の上下左右の端に接するか
+    double clear = 0, partial = 0;  // 透明と半透明の画素の割合
+};
+// 元のファイルを読むだけで、書き換えない。中止されたら途中の値を返す。
+Inspection Inspect(const std::wstring& path, const std::atomic<bool>& cancel);
 bool IsBlack(const std::wstring& path, int threshold);

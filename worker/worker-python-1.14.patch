@@ -1,0 +1,175 @@
+--- a/worker.py	2027-01-01 23:27:31.171820712 +0900
++++ b/worker.py	2027-01-01 23:27:31.179820710 +0900
+@@ -788,6 +788,10 @@
+ SNOWSHELL = "snowshell-save-v1"
+ # The same inbox also takes images to cut out: the answer is mask.png, white where the subject is.
+ CUTOUT = "snowshell-cutout-v1"
++AUDIO = "snowshell-audio-audit-v1"
++AUDIO_ROOT = Path(os.environ.get("AUDIO_ROOT", "/ramdisk"))  # A:\
++AUDIO_SECONDS = 600
++AUDIO_COMPARE = 32
+ CUTOUT_DIR = Path(os.environ.get("CUTOUT_DIR", "/opt/cutout"))
+ CUTOUT_MODELS = ("BiRefNet-ToonOut-F16.gguf", "BiRefNet-F16.gguf")
+ CUTOUT_THREADS = int(os.environ.get("CUTOUT_THREADS", "5"))
+@@ -953,7 +957,58 @@
+                 raise RuntimeError(f"{model}: inside {inside}, outside {outside}")
+             log("CUTOUT_TEST", model, f"{result['device']} {time.monotonic() - start:.1f}s {result.get('note', '')}")
+ 
+-def snowshell_child(job, fmt, width, height, model=None):
++def audio_source(relative):
++    """A file of the RAM disk, named by the app: no links, nothing outside."""
++    if not isinstance(relative, str) or not relative or len(relative) > 4096:
++        raise ValueError("invalid path")
++    p = AUDIO_ROOT
++    for part in relative.split("/"):
++        if part in ("", ".", "..") or "\\" in part or "\0" in part:
++            raise ValueError("invalid path")
++        p = p / part
++        try:
++            if stat.S_ISLNK(p.lstat().st_mode):
++                raise Refused("リンクは監査できません")
++        except FileNotFoundError as e:
++            raise Refused("音源が見つかりません") from e
++    if not stat.S_ISREG(p.lstat().st_mode):
++        raise Refused("音源がファイルではありません")
++    return p
++
++def snowshell_audio(job, req):
++    import audio_audit
++    os.nice(10)  # other work of the NAS goes first
++    def late(signum, frame):
++        raise Refused(f"{AUDIO_SECONDS // 60}分たっても終わりません")
++    signal.signal(signal.SIGALRM, late)
++    signal.alarm(AUDIO_SECONDS)
++    def write(data):
++        part = job / (".write-" + uuid.uuid4().hex + ".part")
++        part.write_bytes(data)
++        return part.name
++    try:
++        if req["operation"] == "compare":
++            files = [job / f"features-{i}.npz" for i in range(req["count"])]
++            if any(not stat.S_ISREG(p.lstat().st_mode) for p in files):
++                raise Refused("比較のデータがファイルではありません")
++            result, features = audio_audit.compare([audio_audit.unpack(p.read_bytes()) for p in files]), None
++        else:
++            source = audio_source(req["path"]) if "path" in req else job / "input.bin"
++            before = snapshot(source)
++            result, features = audio_audit.audit(source)
++            if snapshot(source) != before:
++                raise Refused("監査中に音源が変わりました")
++    except audio_audit.AuditError as e:
++        raise Refused(str(e)) from e
++    except (OSError, Skip) as e:
++        raise Refused("音源か比較のデータを読めません") from e
++    data = json.dumps(result).encode()
++    parts, out = {"result.json": write(data)}, {"output": "result.json", "result_bytes": len(data)}
++    if features is not None:
++        parts["features.npz"], out["features_bytes"] = write(features), len(features)
++    return {"parts": parts} | out
++
++def snowshell_child(job, fmt, width, height, model=None, audio=None):
+     """A process of its own, because only killing it stops an encoder at once."""
+     try:
+         # If the container runs out of memory, this conversion goes, not the worker.
+@@ -963,7 +1018,7 @@
+     out = os.dup(1)  # the result; log lines go to stderr
+     os.dup2(2, 1)
+     try:
+-        result = snowshell_cutout(job, model, width, height) if model else snowshell_convert(job, fmt, width, height)
++        result = snowshell_audio(job, audio) if audio else snowshell_cutout(job, model, width, height) if model else snowshell_convert(job, fmt, width, height)
+     except Exception as e:
+         result = {"error": snowshell_reason(e)}
+     os.write(out, json.dumps(result).encode())
+@@ -1013,7 +1068,7 @@
+         if "status.json" in files:
+             try:
+                 old = read_json(job / "status.json")
+-                if old["protocol"] in (SNOWSHELL, CUTOUT) and old["id"] == job.name:
++                if old["protocol"] in (SNOWSHELL, CUTOUT, AUDIO) and old["id"] == job.name:
+                     state = old["state"]
+             except (ValueError, KeyError, TypeError, RecursionError):
+                 pass
+@@ -1023,15 +1078,21 @@
+             if not stat.S_ISREG(files["request.json"].st_mode):
+                 raise ValueError("not a regular file")
+             req = read_json(job / "request.json")
+-            if req["protocol"] not in (SNOWSHELL, CUTOUT) or req["id"] != job.name:
++            if req["protocol"] not in (SNOWSHELL, CUTOUT, AUDIO) or req["id"] != job.name:
+                 raise ValueError("unknown protocol or id")
+             self.protocols[job.name] = req["protocol"]
+-            if req["protocol"] == CUTOUT:
++            if req["protocol"] == AUDIO:
++                if req["operation"] == "compare":
++                    if type(req["count"]) is not int or not 2 <= req["count"] <= AUDIO_COMPARE:
++                        raise ValueError("invalid count")
++                elif req["operation"] != "audit" or ("path" in req) == ("input" in req) or req.get("input", "input.bin") != "input.bin" or type(req.get("path", "")) is not str:
++                    raise ValueError("unknown operation")
++            elif req["protocol"] == CUTOUT:
+                 if req["model"] not in CUTOUT_MODELS:
+                     raise ValueError("unknown model")
+             elif req["format"] not in ("webp", "avif", "smaller"):
+                 raise ValueError("unknown format")
+-            if any(type(req[k]) is not int or req[k] < 1 for k in ("width", "height")):
++            if req["protocol"] != AUDIO and any(type(req[k]) is not int or req[k] < 1 for k in ("width", "height")):
+                 raise ValueError("invalid size")
+         except (ValueError, KeyError, TypeError, RecursionError) as e:
+             log("SNOWSHELL_REJECTED", job, f"{type(e).__name__}: {e}")
+@@ -1049,16 +1110,18 @@
+     def start(self, name, req):
+         job = self.inbox / name
+         try:
+-            self.sweep(job, ("output.webp", "output.avif", "mask.png"))
++            self.sweep(job, ("output.webp", "output.avif", "mask.png", "result.json", "features.npz"))
+         except OSError as e:  # harmless: status.json names the right file
+             log("SNOWSHELL_WARNING", job, str(e))
+-        what = ("--model", req["model"]) if req["protocol"] == CUTOUT else ("--format", req["format"])
+-        child = subprocess.Popen([sys.executable, __file__, "--snowshell", str(job), *what,
+-                                  "--size", str(req["width"]), str(req["height"])],
++        if req["protocol"] == AUDIO:
++            what = ("--audio", json.dumps({k: req[k] for k in ("operation", "path", "count") if k in req}))
++        else:
++            what = (*(("--model", req["model"]) if req["protocol"] == CUTOUT else ("--format", req["format"])), "--size", str(req["width"]), str(req["height"]))
++        child = subprocess.Popen([sys.executable, __file__, "--snowshell", str(job), *what],
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, start_new_session=True)
+         self.active = (name, child, time.monotonic())
+         self.unsent[name] = {"state": "running"}
+-        log("SNOWSHELL_START", job, f"{what[1]} {req['width']}x{req['height']}")
++        log("SNOWSHELL_START", job, " ".join(what[1:]))
+ 
+     def kill(self):
+         try:
+@@ -1083,6 +1146,8 @@
+         try:
+             if "part" in result:
+                 os.replace(job / result.pop("part"), job / result["output"])
++            for output, part in result.pop("parts", {}).items():
++                os.replace(job / part, job / output)
+             self.sweep(job)
+         except OSError as e:
+             result = {"error": snowshell_reason(e)}
+@@ -1136,7 +1201,7 @@
+             self.unsent.pop(name, None)
+             if not self.active or self.active[0] != name:
+                 self.delete(name)
+-        for _, name, req, state in sorted(waiting, key=lambda x: x[:2]):
++        for _, name, req, state in sorted(waiting, key=lambda x: (x[2]["protocol"] == AUDIO, *x[:2])):  # images before audio
+             if not self.active:
+                 try:
+                     self.start(name, req)
+@@ -1237,6 +1302,7 @@
+     ap.add_argument("--model", choices=CUTOUT_MODELS)
+     ap.add_argument("--cutout-test", action="store_true")
+     ap.add_argument("--size", type=int, nargs=2)
++    ap.add_argument("--audio", type=json.loads)
+     ap.add_argument("--workers", type=int, default=int(os.environ.get("WEBP_WORKERS", "2")))
+     ap.add_argument("--min-bytes", type=int, default=1048576)
+     args = ap.parse_args()
+@@ -1253,7 +1319,7 @@
+     if args.batch:
+         return batch(Path(args.batch), Path(args.jobdir), args.jobid, args.min_bytes, args.workers)
+     if args.snowshell:
+-        return snowshell_child(Path(args.snowshell), args.format, *args.size, args.model)
++        return snowshell_child(Path(args.snowshell), args.format, *(args.size or (0, 0)), args.model, args.audio)
+     roots = os.environ.get("WEBP_ROOTS", "/shares/Hermitage").split(":")
+     serve(roots, args.workers, args.min_bytes)
+     return 0

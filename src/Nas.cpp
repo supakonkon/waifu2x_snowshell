@@ -4,7 +4,8 @@
 
 namespace {
 const std::wstring Drive = L"A:\\", Inbox = Drive + L"temp\\snowshell";
-const char* const SaveProtocol = "snowshell-save-v1", * const CutoutProtocol = "snowshell-cutout-v1";
+const char* const SaveProtocol = "snowshell-save-v1", * const CutoutProtocol = "snowshell-cutout-v1", * const AuditProtocol = "snowshell-audio-audit-v1";
+const unsigned long long MaxAudio = 2ull << 30, SpareRoom = 256ull << 20;   // 渡せる音源の大きさと、RAMディスクに残す空き
 const unsigned MaxPixels = 80 * 1024 * 1024;
 const wchar_t* Rest = L"残りの画像もNASに頼みません。次に開始したときに、また試します。";
 
@@ -180,40 +181,55 @@ std::wstring NewFolder() {
     return Inbox + L"\\" + NewId();
 }
 
-// 依頼を出し、できあがるまで待つ。fieldsは、依頼に足すJSONの項目。
-Status Ask(Request& request, const std::string& protocol, const std::string& fields, const std::wstring& png, const std::vector<BYTE>& icc, Size size, const std::atomic<bool>& cancel) {
-    const Nas& nas = request.nas;
+// 依頼のフォルダーを作る
+void Open(const Request& request) {
     CreateDirectoryW((Drive + L"temp").c_str(), nullptr);
     CreateDirectoryW(Inbox.c_str(), nullptr);
-    if (!CreateDirectoryW(request.folder.c_str(), nullptr)) {
+    if (CreateDirectoryW(request.folder.c_str(), nullptr)) return;
+    const DWORD e = GetLastError();
+    throw NasUnavailable{L"A:\\ が使えないため、", Drive + L" に書き込めません：" + WindowsError(e) + L"\n" + Rest, true};
+}
+
+// 渡すものを置き終えたあとに依頼を出し、できあがるまで待つ。fieldsは、依頼に足すJSONの項目。whatは渡すものの呼び名。
+Status Ask(Request& request, const std::string& protocol, const std::string& fields, const std::wstring& what, const std::atomic<bool>& cancel) {
+    const Nas& nas = request.nas;
+    const std::wstring id = request.folder.substr(request.folder.find_last_of(L'\\') + 1);
+    if (!Place(request.folder, L"request.json", "{\"protocol\": \"" + protocol + "\", \"id\": \"" + std::string(id.begin(), id.end()) + "\", " + fields + "}")) {
         const DWORD e = GetLastError();
-        throw NasUnavailable{L"A:\\ が使えないため、", Drive + L" に書き込めません：" + WindowsError(e) + L"\n" + Rest, true};
-    }
-    const std::wstring part = request.folder + L"\\~input.png", id = request.folder.substr(request.folder.find_last_of(L'\\') + 1);
-    const bool sent = Send(png, part, icc, cancel);
-    const DWORD error = GetLastError();
-    if (cancel) throw Cancelled{};
-    if (!sent) throw Exists(Drive) ? Failed(L"NASに画像を渡せません：" + WindowsError(error)) : Gone();
-    if (!MoveFileW(part.c_str(), (request.folder + L"\\input.png").c_str()) ||
-        !Place(request.folder, L"request.json", "{\"protocol\": \"" + protocol + "\", \"id\": \"" + std::string(id.begin(), id.end()) + "\", " + fields +
-            ", \"width\": " + std::to_string(size.w) + ", \"height\": " + std::to_string(size.h) + "}")) {
-        const DWORD e = GetLastError();
-        throw Exists(Drive) ? Failed(L"NASに画像を渡せません：" + WindowsError(e)) : Gone();
+        throw Exists(Drive) ? Failed(L"NASに" + what + L"を渡せません：" + WindowsError(e)) : Gone();
     }
     for (ULONGLONG since = GetTickCount64();; Sleep(200)) {
         if (cancel) throw Cancelled{};
         Status status = ReadStatus(request.folder);
         if (!status.empty() && !request.answered) { request.answered = true; since = GetTickCount64(); }
-        // 透過を知らない1.11以前のワーカーは、変換の返事として失敗を返す
+        // 透過を知らない1.11以前と、監査を知らない1.13以前のワーカーは、変換の返事として失敗を返す
         if (!status.empty() && status[L"protocol"] != std::wstring(protocol.begin(), protocol.end()))
-            throw NasUnavailable{L"NASのworker-pythonが古いため、", std::wstring(L"透過には、worker-python 1.12以降が必要です。") + Rest, true};
+            throw NasUnavailable{L"NASのworker-pythonが古いため、", std::wstring(protocol == AuditProtocol ? L"音源の監査には、worker-python 1.14以降が必要です。" : L"透過には、worker-python 1.12以降が必要です。") + Rest, true};
         if (status[L"state"] == L"completed") return status;
         if (status[L"state"] == L"failed") throw Failed(L"NASからの知らせ：" + status[L"error"]);
         if (!Exists(request.folder)) throw Exists(Drive) ? Failed(L"依頼のフォルダーが、途中で消えました") : Gone();
         const ULONGLONG waited = GetTickCount64() - since;
         if (!request.answered && waited >= nas.answer) throw NasUnavailable{L"NASが応答しないため、", std::wstring(L"依頼から15秒たっても、NASのworker-pythonから返事がありません。") + Rest, true};
-        if (request.answered && waited >= nas.finish) throw NasUnavailable{L"5分たっても終わらない画像は、", L"NASでの変換が5分たっても終わらないので、取り消しました。", false};
+        if (request.answered && waited >= nas.finish) {
+            const std::wstring limit = nas.finish > 300000 ? std::to_wstring(nas.finish / 60000) + L"分" : L"5分";   // テストでは短くするので、既定の長さで書く
+            throw NasUnavailable{limit + L"たっても終わらない画像は、", L"NASでの変換が" + limit + L"たっても終わらないので、取り消しました。", false};
+        }
     }
+}
+
+// 画像を渡して頼む
+Status AskImage(Request& request, const std::string& protocol, const std::string& fields, const std::wstring& png, const std::vector<BYTE>& icc, Size size, const std::atomic<bool>& cancel) {
+    Open(request);
+    const std::wstring part = request.folder + L"\\~input.png";
+    const bool sent = Send(png, part, icc, cancel);
+    const DWORD error = GetLastError();
+    if (cancel) throw Cancelled{};
+    if (!sent) throw Exists(Drive) ? Failed(L"NASに画像を渡せません：" + WindowsError(error)) : Gone();
+    if (!MoveFileW(part.c_str(), (request.folder + L"\\input.png").c_str())) {
+        const DWORD e = GetLastError();
+        throw Exists(Drive) ? Failed(L"NASに画像を渡せません：" + WindowsError(e)) : Gone();
+    }
+    return Ask(request, protocol, fields + ", \"width\": " + std::to_string(size.w) + ", \"height\": " + std::to_string(size.h), L"画像", cancel);
 }
 }
 
@@ -227,7 +243,7 @@ Saved NasSave(Nas& nas, const std::wstring& in, const std::wstring& out, Size si
     try { SaveFinal(in, final.path, size, Format::Png, source); }
     catch (const ImageError& e) { throw Failed(L"NASに渡す画像を作れません：" + e.message); }
     const std::string name = format == Format::Webp ? "webp" : format == Format::Avif ? "avif" : "smaller";
-    Status status = Ask(request, SaveProtocol, "\"format\": \"" + name + "\"", final.path, ReadIcc(source), size, cancel);
+    Status status = AskImage(request, SaveProtocol, "\"format\": \"" + name + "\"", final.path, ReadIcc(source), size, cancel);
 
     const bool webp = status[L"output"] == L"output.webp";
     if ((!webp && status[L"output"] != L"output.avif") || (webp && format == Format::Avif) || (!webp && format == Format::Webp)) throw Failed(L"NASからの知らせが正しくありません");
@@ -247,7 +263,7 @@ Masked NasMask(Nas& nas, const std::wstring& png, const std::wstring& mask, Size
     try {
         CheckSize(size);
         Request request{nas, NewFolder()};
-        Status status = Ask(request, CutoutProtocol, "\"model\": \"" + std::string(model.begin(), model.end()) + "\"", png, {}, size, cancel);
+        Status status = AskImage(request, CutoutProtocol, "\"model\": \"" + std::string(model.begin(), model.end()) + "\"", png, {}, size, cancel);
         if (status[L"output"] != L"mask.png") throw Failed(L"NASからの知らせが正しくありません");
         Receive(request.folder + L"\\mask.png", mask, wcstoull(status[L"mask_bytes"].c_str(), nullptr, 10), cancel);
         try { ReadSize(mask); } catch (const ImageError&) { throw Failed(L"NASが作ったマスクを読めません"); }
@@ -259,6 +275,111 @@ Masked NasMask(Nas& nas, const std::wstring& png, const std::wstring& mask, Size
         e.cutout = true;
         throw e;
     }
+}
+
+namespace {
+std::string Quote(const std::wstring& s) {
+    std::string out = "\"";
+    char code[8];
+    for (wchar_t c : s) {
+        if (c >= 32 && c < 127 && c != L'"' && c != L'\\') { out += (char)c; continue; }
+        snprintf(code, sizeof(code), "\\u%04x", (unsigned)c);
+        out += code;
+    }
+    return out + "\"";
+}
+
+// 音源を、変えずにそのまま写す
+void SendFile(const std::wstring& from, const std::wstring& folder, const std::atomic<bool>& cancel) {
+    File in(from, GENERIC_READ, OPEN_EXISTING);
+    LARGE_INTEGER size;
+    if (!in.ok() || !GetFileSizeEx(in.h, &size)) throw AuditFailed{L"音源を開けません：" + WindowsError(GetLastError())};
+    if ((unsigned long long)size.QuadPart > MaxAudio) throw AuditFailed{L"2GBを超える音源は、A:\\ に写せません。A:\\ に置いたものなら監査できます"};
+    ULARGE_INTEGER room;
+    if (!GetDiskFreeSpaceExW(folder.c_str(), &room, nullptr, nullptr)) throw Gone();
+    if (room.QuadPart < (unsigned long long)size.QuadPart + SpareRoom)
+        throw AuditFailed{L"A:\\ の空きが足りません（音源は" + FileSize((size_t)size.QuadPart) + L"、空きは" + FileSize((size_t)room.QuadPart) + L"）"};
+    const std::wstring part = folder + L"\\~input.bin";
+    auto lost = [] { const DWORD e = GetLastError(); return Exists(Drive) ? Failed(L"NASに音源を渡せません：" + WindowsError(e)) : Gone(); };
+    {
+        File out(part, GENERIC_WRITE, CREATE_ALWAYS);
+        if (!out.ok()) throw lost();
+        std::vector<BYTE> buffer(1 << 20);
+        for (DWORD n = 0, written = 0;;) {
+            if (cancel) throw Cancelled{};
+            if (!ReadFile(in.h, buffer.data(), (DWORD)buffer.size(), &n, nullptr)) throw AuditFailed{L"音源を読めません：" + WindowsError(GetLastError())};
+            if (!n) break;
+            if (!WriteFile(out.h, buffer.data(), n, &written, nullptr) || written != n) throw lost();
+        }
+    }
+    if (!MoveFileW(part.c_str(), (folder + L"\\input.bin").c_str())) throw lost();
+}
+
+std::vector<BYTE> Take(const Request& request, const std::wstring& name, unsigned long long size, const std::atomic<bool>& cancel) {
+    File in(request.folder + L"\\" + name, GENERIC_READ, OPEN_EXISTING);
+    std::vector<BYTE> data;
+    if (in.ok() && size && size <= 512u << 20) data.resize((size_t)size);
+    for (size_t at = 0; at < data.size();) {
+        if (cancel) throw Cancelled{};
+        DWORD n = 0;
+        if (!ReadFile(in.h, data.data() + at, (DWORD)std::min<size_t>(1 << 20, data.size() - at), &n, nullptr) || !n) { data.clear(); break; }
+        at += n;
+    }
+    if (data.empty()) throw Exists(Drive) ? Failed(L"NASの結果を受け取れません") : Gone();
+    return data;
+}
+
+// 監査では、NASが失敗と答えたものはその音源の問題として、理由だけを出す
+template<class F> auto Auditing(F work) {
+    try { return work(); }
+    catch (NasUnavailable e) {
+        const std::wstring told = L"NASからの知らせ：";
+        if (!e.detail.compare(0, told.size(), told)) throw AuditFailed{e.detail.substr(told.size())};
+        for (std::wstring* s : {&e.shown, &e.detail}) {
+            for (size_t i; (i = s->find(L"変換")) != std::wstring::npos;) s->replace(i, 2, L"監査");
+            for (size_t i; (i = s->find(L"画像")) != std::wstring::npos;) s->replace(i, 2, L"音源");
+        }
+        throw e;
+    }
+}
+}
+
+Audited NasAudit(Nas& nas, const std::wstring& file, const std::atomic<bool>& cancel) {
+    return Auditing([&] {
+        Request request{nas, NewFolder()};
+        Open(request);
+        std::string fields = "\"operation\": \"audit\", ";
+        if (!_wcsnicmp(file.c_str(), Drive.c_str(), Drive.size())) {
+            std::wstring relative = file.substr(Drive.size());
+            std::replace(relative.begin(), relative.end(), L'\\', L'/');
+            fields += "\"path\": " + Quote(relative);
+        } else {
+            SendFile(file, request.folder, cancel);
+            fields += "\"input\": \"input.bin\"";
+        }
+        Status status = Ask(request, AuditProtocol, fields, L"音源", cancel);
+        auto bytes = [&](const wchar_t* key) { return wcstoull(status[key].c_str(), nullptr, 10); };
+        const auto json = Take(request, L"result.json", bytes(L"result_bytes"), cancel);
+        Audited done{std::string(json.begin(), json.end()), Take(request, L"features.npz", bytes(L"features_bytes"), cancel)};
+        request.received = true;
+        return done;
+    });
+}
+
+std::string NasCompare(Nas& nas, const std::vector<const std::vector<BYTE>*>& features, const std::atomic<bool>& cancel) {
+    return Auditing([&] {
+        Request request{nas, NewFolder()};
+        Open(request);
+        for (size_t i = 0; i < features.size(); ++i) {
+            if (cancel) throw Cancelled{};
+            if (!Place(request.folder, L"features-" + std::to_wstring(i) + L".npz", std::string(features[i]->begin(), features[i]->end())))
+                throw Exists(Drive) ? Failed(L"NASに比較のデータを渡せません：" + WindowsError(GetLastError())) : Gone();
+        }
+        Status status = Ask(request, AuditProtocol, "\"operation\": \"compare\", \"count\": " + std::to_string(features.size()), L"比較のデータ", cancel);
+        const auto json = Take(request, L"result.json", wcstoull(status[L"result_bytes"].c_str(), nullptr, 10), cancel);
+        request.received = true;
+        return std::string(json.begin(), json.end());
+    });
 }
 
 void NasCleanUp(Nas& nas) {
