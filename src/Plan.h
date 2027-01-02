@@ -69,11 +69,12 @@ inline const std::vector<Algorithm>& Algorithms() {
 
 struct Size { unsigned w = 0, h = 0; bool operator==(const Size& o) const { return w == o.w && h == o.h; } };
 struct Pass { int scale, noise; };
-enum { ByScale, ByLongEdge, ByShortEdge };   // 設定ファイルにこの番号で保存している
+enum { ByScale, ByLongEdge, ByShortEdge, ByMegapixel };   // 設定ファイルにこの番号で保存している
 struct Target { int by = ByScale; double value = 2.0; };
 
 inline Size TargetSize(Size in, Target t) {
-    const double f = t.by == ByScale ? t.value : t.value / (t.by == ByLongEdge ? std::max(in.w, in.h) : std::min(in.w, in.h));
+    const double f = t.by == ByScale ? t.value : t.by == ByMegapixel ? std::sqrt(t.value * 1048576 / ((double)in.w * in.h)) :   // 1MPは1024×1024
+        t.value / (t.by == ByLongEdge ? std::max(in.w, in.h) : std::min(in.w, in.h));
     // 極端に細長いと32bitを超えるので上限で止める。この大きさはUpscale()が断る
     auto edge = [f](unsigned v) { return (unsigned)std::min(4294967295.0, std::max(1.0, std::floor(v * f + 0.5))); };
     return {edge(in.w), edge(in.h)};

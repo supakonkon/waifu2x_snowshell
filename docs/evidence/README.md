@@ -6,8 +6,8 @@
 
 - `tests/`: 配布ZIPの中身に対する `tests/run.sh` の出力。`summary.txt` が一覧。`kit` は終了コード2（案内を出して終わる）が正しい
 - `algorithms/`: アルゴリズムの強みと弱みを調べた比較。元の図 `input.png` は `make.py` で作る。`animesharpv4-onnx.png` は、AnimeSharpV4で線が白く抜ける様子を、変換前のONNXなどで見比べたもの。写真での比較は画像を載せていない
-- `gui/`: 作り直した画面（#3）。中の図は `gui/make.py` で描いたもの。文字はYu Gothic UIの代わりにNoto Sans CJK JPで出ている
-  - `default.png`: 既定の大きさ（1040×648）で処理中。前の版が保存した設定（装置はCPU、短辺600pxなど）を引き継いで開始した
+- `gui/`: 作り直した画面（#3）に、MPでの指定（#1）を足したもの。中の図は `gui/make.py` で描いたもの。文字はYu Gothic UIの代わりにNoto Sans CJK JPで出ている
+  - `default.png`: 既定の大きさ（1040×648）で処理中。前の版が保存した設定（短辺600pxなど）を引き継ぎ、大きさだけを0.5MPに変えて開始した
   - `min.png`: 最小の大きさ（800×560）。CPUへの切り替えと失敗があったとき
   - `dpi150.png`: 表示倍率150%で、アルゴリズムの一覧を開いたところ。一番長い名前を選んでいる
   - `empty.png`: 空の一覧

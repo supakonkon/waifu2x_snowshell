@@ -19,6 +19,7 @@ struct Item { Job job; Size size; std::wstring output, status, detail; bool scal
 struct Update { size_t index; std::wstring text; bool finished, failed; std::wstring detail; bool slow; };   // slowはGPUのはずがCPUになったもの
 struct Picture { unsigned id; std::vector<BYTE> pixels; Size size; };
 
+const int SizeBys[] = {ByScale, ByLongEdge, ByShortEdge, ByMegapixel};
 const COLORREF Gray = RGB(107, 107, 107), Orange = RGB(176, 88, 0);
 
 HWND window;
@@ -39,7 +40,7 @@ bool warnDevice = false;   // 装置の行を目立たせる
 std::atomic<unsigned> doneOnCpu{0};
 std::wstring ini;
 int sizeBy = ByScale;
-std::wstring values[] = {L"2", L"3840", L"2160"};   // 指定方法ごとの値。画面に出ている分は、切り替えと保存のときに入れる
+std::wstring values[] = {L"2", L"3840", L"2160", L"8"};   // 指定方法ごとの値。画面に出ている分は、切り替えと保存のときに入れる
 ULONGLONG switchedAt = 0;   // 「拡大開始」と「中止」が入れ替わった時刻
 HWND focusBefore;           // 処理中に無効になる欄にあったフォーカス
 HWND lineTip;               // 下の2行の全文
@@ -91,6 +92,7 @@ bool ReadTarget(Target& t) {
     wchar_t* end = nullptr;
     t.value = wcstod(s.c_str(), &end);
     if (end == s.c_str() || *end) return false;
+    if (t.by == ByMegapixel) return t.value >= 0.1 && t.value <= 256;
     return t.by == ByScale ? t.value >= 1 && t.value <= 16 : t.value >= 1 && t.value <= 65535 && t.value == std::floor(t.value);
 }
 
@@ -113,7 +115,7 @@ void RefreshSizes() {
 void RefreshControls() {
     const HWND focus = GetFocus();   // 部品を無効にすると失われるので、先に調べる
     for (int id : {ID_ALGORITHM, ID_NOISE_LABEL, ID_NOISE, ID_TTA, ID_VALUE, ID_UNIT, ID_FORMAT_LABEL, ID_FORMAT}) EnableWindow(Get(id), !running);
-    for (int by : {ByScale, ByLongEdge, ByShortEdge}) EnableWindow(Get(ID_BY + by), !running);
+    for (int by : SizeBys) EnableWindow(Get(ID_BY + by), !running);
     EnableWindow(Get(ID_START), !running && !items.empty());
     EnableWindow(Get(ID_CLEAR), !running && !items.empty());
     EnableWindow(Get(ID_STOP), running && !cancel);
@@ -148,13 +150,13 @@ void ShowSummary() {
 // 指定方法に合わせて、単位、候補、前回の値を入れ替える
 void SetSizeBy(int by) {
     sizeBy = by;
-    for (int i : {ByScale, ByLongEdge, ByShortEdge}) Check(ID_BY + i, i == by);
+    for (int i : SizeBys) Check(ID_BY + i, i == by);
     HWND h = Get(ID_VALUE);
     SendMessageW(h, CB_RESETCONTENT, 0, 0);
-    static const std::vector<const wchar_t*> choices[] = {{L"1.5", L"2", L"3", L"4"}, {L"1920", L"2560", L"3840", L"4096", L"7680"}, {L"1080", L"1440", L"2160", L"2880", L"4320"}};
+    static const std::vector<const wchar_t*> choices[] = {{L"1.5", L"2", L"3", L"4"}, {L"1920", L"2560", L"3840", L"4096", L"7680"}, {L"1080", L"1440", L"2160", L"2880", L"4320"}, {L"1", L"2", L"4", L"8", L"16", L"32"}};
     for (const wchar_t* s : choices[by]) SendMessageW(h, CB_ADDSTRING, 0, (LPARAM)s);
     SetWindowTextW(h, values[by].c_str());
-    SetWindowTextW(Get(ID_UNIT), by == ByScale ? L"倍" : L"px");
+    SetWindowTextW(Get(ID_UNIT), by == ByScale ? L"倍" : by == ByMegapixel ? L"MP" : L"px");
 }
 
 void FillNoise(int level) {
@@ -331,7 +333,7 @@ void Start() {
     s.tta = Checked(ID_TTA);
     s.format = (Format)Selected(ID_FORMAT);
     if (!ReadTarget(s.target)) {
-        MessageBoxW(window, L"倍率は1～16、長辺と短辺は1～65535の整数で指定してください。", L"Snowshell Lite", MB_ICONINFORMATION);
+        MessageBoxW(window, L"倍率は1～16、長辺と短辺は1～65535の整数、MPは0.1～256で指定してください。", L"Snowshell Lite", MB_ICONINFORMATION);
         return;
     }
     for (bool cpu : {false, true}) {   // 途中でCPUに切り替わることもあるので両方要る
@@ -479,8 +481,9 @@ void Load() {
     values[ByScale] = text(L"scale", L"2");
     values[ByLongEdge] = text(L"edge", L"3840");
     values[ByShortEdge] = text(L"short", L"2160");
+    values[ByMegapixel] = text(L"mp", L"8");
     const int by = number(L"long_edge", 0);   // 名前は、倍率か長辺かの2択だったころのもの
-    SetSizeBy(by == ByShortEdge ? ByShortEdge : by ? ByLongEdge : ByScale);
+    SetSizeBy(by == ByShortEdge || by == ByMegapixel ? by : by ? ByLongEdge : ByScale);
     SendMessageW(Get(ID_FORMAT), CB_SETCURSEL, std::min(4u, (unsigned)number(L"format", 0)), 0);
 }
 
@@ -494,6 +497,7 @@ void SaveSettings() {
     put(L"scale", values[ByScale]);
     put(L"edge", values[ByLongEdge]);
     put(L"short", values[ByShortEdge]);
+    put(L"mp", values[ByMegapixel]);
     put(L"format", std::to_wstring(Selected(ID_FORMAT)));
     WritePrivateProfileStringW(L"settings", L"gpu", nullptr, ini.c_str());   // 装置を選べたころの設定は使わない
 }
@@ -530,6 +534,7 @@ void Create() {
     Add(L"BUTTON", L"倍率", BS_AUTORADIOBUTTON | BS_PUSHLIKE | WS_GROUP | WS_TABSTOP, ID_BY + ByScale);
     Add(L"BUTTON", L"長辺", BS_AUTORADIOBUTTON | BS_PUSHLIKE, ID_BY + ByLongEdge);
     Add(L"BUTTON", L"短辺", BS_AUTORADIOBUTTON | BS_PUSHLIKE, ID_BY + ByShortEdge);
+    Add(L"BUTTON", L"MP", BS_AUTORADIOBUTTON | BS_PUSHLIKE, ID_BY + ByMegapixel);
     Add(L"COMBOBOX", L"", CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_TABSTOP | WS_GROUP, ID_VALUE);
     Add(L"STATIC", L"", label, ID_UNIT);
     Add(L"STATIC", L"形式", label, ID_FORMAT_LABEL);
@@ -585,7 +590,7 @@ void Layout() {
     set(ID_TTA, 16, 152, 304, 22);
     set(ID_LINE + 1, 16, 188, 304, 1);
     set(ID_HEADING + 1, 16, 204, 304, 20);
-    for (int by : {ByScale, ByLongEdge, ByShortEdge}) set(ID_BY + by, 16 + 76 * by, 232, 76, 30);   // 右端の244にMPが入る（#1）
+    for (int by : SizeBys) set(ID_BY + by, 16 + 76 * by, 232, 76, 30);
     set(ID_VALUE, 16, 270, 120, 300);
     set(ID_UNIT, 144, 270, 40, 26);
     set(ID_LINE + 2, 16, 312, 304, 1);
@@ -656,7 +661,7 @@ LRESULT CALLBACK Procedure(HWND h, UINT message, WPARAM wp, LPARAM lp) {
             // Escなどで一覧を閉じると、選択が変わってもCBN_SELCHANGEが来ないことがある
             if (HIWORD(wp) == CBN_CLOSEUP) PostMessageW(h, WM_NOISES, 0, 0);
             break;
-        case ID_BY + ByScale: case ID_BY + ByLongEdge: case ID_BY + ByShortEdge:
+        case ID_BY + ByScale: case ID_BY + ByLongEdge: case ID_BY + ByShortEdge: case ID_BY + ByMegapixel:
             if (LOWORD(wp) == ID_BY + sizeBy) break;
             values[sizeBy] = Text(ID_VALUE);
             SetSizeBy(LOWORD(wp) - ID_BY);

@@ -401,6 +401,18 @@ int wmain(int argc, wchar_t** argv) {
     Expect(TargetSize({333, 1000}, {ByShortEdge, 2160}) == Size{2160, 6486}, "short edge portrait");
     Expect(TargetSize({700, 700}, {ByShortEdge, 1080}) == Size{1080, 1080}, "short edge square");
     Expect(TargetSize({100000, 1}, {ByShortEdge, 65535}) == Size{4294967295u, 65535} && TargetSize({1, 100000}, {ByShortEdge, 65535}) == Size{65535, 4294967295u}, "size beyond 32 bits stops at the limit");
+    Expect(ByScale == 0 && ByLongEdge == 1 && ByShortEdge == 2 && ByMegapixel == 3, "numbers in the settings file unchanged");
+    Expect(TargetSize({1000, 1500}, {ByMegapixel, 8}) == Size{2365, 3547}, "megapixels portrait, the example in the issue");
+    Expect(TargetSize({1500, 1000}, {ByMegapixel, 8}) == Size{3547, 2365}, "megapixels landscape");
+    Expect(TargetSize({700, 700}, {ByMegapixel, 1}) == Size{1024, 1024} && TargetSize({1024, 1024}, {ByMegapixel, 1}) == Size{1024, 1024} && TargetSize({100000, 100000}, {ByMegapixel, 256}) == Size{16384, 16384}, "one megapixel is 1024x1024; no 32-bit overflow");
+    bool close = true;
+    for (Size in : {Size{1000, 1500}, Size{1920, 1080}, Size{333, 1000}, Size{64, 48}, Size{4000, 101}, Size{777, 778}}) for (double mp : {0.1, 0.5, 1.0, 2.5, 8.0, 32.0, 256.0}) {
+        const Size out = TargetSize(in, {ByMegapixel, mp});
+        const double pixels = mp * 1048576, f = std::sqrt(pixels / ((double)in.w * in.h));
+        // 各辺のずれは丸めの0.5pxまで。総画素数のずれも、その分だけ
+        close = close && std::abs(out.w - in.w * f) <= 0.5 && std::abs(out.h - in.h * f) <= 0.5 && std::abs((double)out.w * out.h - pixels) <= 0.5 * (out.w + out.h) + 1;
+    }
+    Expect(close, "megapixels: aspect ratio kept and pixel count met, within rounding of each edge");
 
     const char* expect[] = {"", "RGBW", "GRWB", "WBGR", "BWRG", "RBGW", "BRWG", "WGBR", "GWRB"};
     for (int o = 1; o <= 8; ++o) {
@@ -445,6 +457,9 @@ int wmain(int argc, wchar_t** argv) {
     s.target = {ByShortEdge, 150};
     r = run(jp, s);
     Expect(r != L"!" && ReadSize(r) == Size{200, 150} && Corners(r) == "RGBW" && Ends(r, L"_waifu2x_short150px.png"), "waifu2x short edge via 2 passes and downscale, told apart by name");
+    s.target = {ByMegapixel, 0.1};
+    r = run(jp, s);
+    Expect(r != L"!" && ReadSize(r) == Size{374, 280} && ReadSize(r) == TargetSize({64, 48}, s.target) && Corners(r) == "RGBW" && Ends(r, L"_waifu2x_0.1mp.png"), "waifu2x megapixels: planned size and name");
     s.algorithm = 3; s.noise = 2; s.target = {false, 3}; seen.clear();
     r = run(jp, s, dir + L"\\out\\深い\\階層");
     Expect(r != L"!" && ReadSize(r) == Size{192, 144} && seen.find(L"2/2") != std::wstring::npos, "cugan noise 2 x3 via 2 passes, nested output");
@@ -511,6 +526,10 @@ int wmain(int argc, wchar_t** argv) {
     Expect(run(jp, s) == L"!", "refuses to shrink");
     s.target = {ByShortEdge, 47};
     Expect(run(jp, s) == L"!", "refuses to shrink by short edge");
+    const std::wstring over = dir + L"\\over.png";
+    Make(over, 400, 300, false);   // 0.1MPは104858画素で、元は120000画素
+    s.target = {ByMegapixel, 0.1};
+    Expect(run(over, s) == L"!" && Has(error, L"元画像が指定サイズより大きい"), "refuses to shrink by megapixels");
     s.target = {ByShortEdge, 65535};
     Expect(run(jp, s) == L"!", "short edge too large reported before work");
     s.target = {false, 2};
