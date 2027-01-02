@@ -8,6 +8,7 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 #include "Upscale.h"
+#include "Inspect.h"
 #include <avif/avif.h>
 #include <webp/encode.h>
 #include <webp/mux.h>
@@ -756,6 +757,37 @@ int wmain(int argc, wchar_t** argv) {
         Expect(round != L"!" && ReadSize(round) == Size{256, 192} && Corners(round) == Corners(in), "webp input to webp output");
         Size t; const auto thumb = Thumbnail(webp, 50, t);
         Expect(t == Size{50, 38} && thumb.size() == 50u * 38 * 4, "webp thumbnail");
+    }
+    {   // 解析の実測値
+        std::atomic<bool> stop{false};
+        auto inspect = [&](const std::wstring& p) { const Inspection i = Inspect(p, stop); Print(InspectionText(i, 1)); return i; };
+        const Inspection opaque = inspect(jp);
+        Expect(opaque.size == Size{64, 48} && Has(opaque.format, L"PNG") && !opaque.alpha && opaque.orientation == 1 && opaque.profile.empty(), "inspect opaque png");
+        const std::wstring turned = dir + L"\\inspect6.jpg";
+        Make(turned, 64, 48, false, 6);
+        const Inspection jpeg = inspect(turned);
+        Expect(jpeg.size == Size{48, 64} && jpeg.orientation == 6 && Has(jpeg.format, L"JPEG"), "inspect applies the exif orientation");
+        // 20×30のうち、x=5～14、y=0～19だけに絵があり、そのうち1列が半透明
+        std::vector<BYTE> px(20 * 30 * 4);
+        for (int y = 0; y < 20; ++y) for (int x = 5; x < 15; ++x) { px[(y * 20 + x) * 4 + 1] = 200; px[(y * 20 + x) * 4 + 3] = x == 5 ? 128 : 255; }
+        const std::wstring png = dir + L"\\inspect.png", lossless = dir + L"\\inspect-l.webp", lossy = dir + L"\\inspect-y.webp";
+        WritePixels(png, {20, 30}, px, true);
+        for (bool exact : {true, false}) {
+            uint8_t* data = nullptr; const size_t n = exact ? WebPEncodeLosslessBGRA(px.data(), 20, 30, 80, &data) : WebPEncodeBGRA(px.data(), 20, 30, 80, 80, &data);
+            FILE* o = _wfopen((exact ? lossless : lossy).c_str(), L"wb"); fwrite(data, 1, n, o); fclose(o); WebPFree(data);
+        }
+        for (const auto& p : {png, lossless, lossy}) {
+            const Inspection i = inspect(p);
+            Expect(i.alpha && std::abs(i.clear - 400 / 600.) < 1e-9 && std::abs(i.partial - 20 / 600.) < 1e-9 && i.drawn == Size{10, 20} && i.touches[0] && !i.touches[1] && !i.touches[2] && !i.touches[3], "inspect transparency, drawn area and touched edge");
+        }
+        Expect(inspect(lossless).format == L"WebP（可逆）" && inspect(lossy).format == L"WebP（非可逆）", "inspect tells lossless webp from lossy");
+        Expect(InspectionText(opaque, 1) != InspectionText(opaque, 3) && InspectionText(opaque, 1).substr(0, 20) == InspectionText(opaque, 3).substr(0, 20), "same measurements, different points for each use");
+        WritePixels(png, {20, 30}, std::vector<BYTE>(px.size()), true);
+        Expect(inspect(png).drawn == Size{} && Inspect(png, stop).clear == 1, "inspect fully transparent image");
+        bool refused = false;
+        FILE* o = _wfopen(png.c_str(), L"wb"); fputs("not an image", o); fclose(o);
+        try { Inspect(png, stop); } catch (const ImageError&) { refused = true; }
+        Expect(refused, "inspect reports a broken image");
     }
     // 可逆と、ICC・EXIF付きの読み書き
     {
